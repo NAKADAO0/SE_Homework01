@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from functools import cached_property
+from hashlib import sha256
 from typing import Any
 
 from ..agents import (BaseCodeAgent, CodeExplainerAgent, CodeRefactorAgent,
@@ -36,6 +37,7 @@ class CodePipeline:
         self.rule_engine = RuleEngine()
         self.verifier = Verifier()
         self._agents: dict[str, BaseCodeAgent] = {}
+        self._document: tuple[str | None, bytes] | None = None
 
     @cached_property
     def config(self) -> Config:
@@ -74,6 +76,7 @@ class CodePipeline:
         for agent in self._agents.values():
             agent.reset()
         self._agents.clear()
+        self._document = None
 
     def new_session(self) -> "CodePipeline":
         """Share the stateless transport without reusing any prior transcript."""
@@ -105,6 +108,10 @@ class CodePipeline:
         except (ValueError, OSError, RuntimeError) as error:
             return fail(str(error))
 
+        document = (source.filename, sha256(source.code.encode("utf-8")).digest())
+        if self._document is not None and self._document != document:
+            self.reset()
+        self._document = document
         notify("pipeline_start", task_type=task_type, target=source.filename or "内存代码片段",
                lines=len(source.code.splitlines()))
         try:
@@ -119,7 +126,7 @@ class CodePipeline:
         agent = self._agent(task_type)
         prompt = build_prompt(source, task_type, instructions, scan["issues"], self.config.allow_execution)
         notify("phase2_dispatch", agent=agent.name)
-        answer = agent.run(prompt, on_step=on_step)
+        answer = agent.run(prompt, on_step=on_step, focus=instructions)
         if agent.last_run_status != "success":
             return fail(answer, agent.last_run_status, issues=_items(scan["issues"]))
 

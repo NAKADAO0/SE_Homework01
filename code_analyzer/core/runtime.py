@@ -78,7 +78,8 @@ class AgentRuntime:
         emit("tool_result", {"tool": name, "success": success,
                              "output": output, "call_id": identifier})
 
-    def run(self, user_prompt: str, on_step: StepCallback | None = None) -> str:
+    def run(self, user_prompt: str, on_step: StepCallback | None = None,
+            *, focus: str | None = None) -> str:
         def emit(event: str, data: dict[str, Any]) -> None:
             if on_step is None:
                 return
@@ -90,7 +91,8 @@ class AgentRuntime:
                 return
 
         self.last_run_status = "running"
-        self.memory.add_user_message(user_prompt)
+        user_prompt = self._redact(user_prompt)
+        self.memory.add_user_message(user_prompt, focus=self._redact(focus) if focus is not None else None)
         emit("start", {"prompt": user_prompt, **self.start_context()})
         tools = self.langchain_tools or self.tool_registry.get_tools_schema()
         chat = self.llm.chat
@@ -104,8 +106,8 @@ class AgentRuntime:
             try:
                 response = chat(messages=messages, tools=tools or None)
                 calls, content = response.tool_calls, response.content or ""
-                # The leading system message and requesting assistant must fit too.
-                _validate_batch(calls, self.memory.max_messages - 2)
+                # Preserve the system policy, current question and calling assistant together.
+                _validate_batch(calls, self.memory.max_messages - 3)
                 if not isinstance(content, str):
                     raise ValueError("审查响应的正文必须是字符串")
             except Exception as error:
@@ -115,13 +117,13 @@ class AgentRuntime:
                 return f"【系统错误】{message}"
 
             if not calls:
-                answer = content or "（分析完毕，无补充说明）"
+                answer = self._redact(content) or "（分析完毕，无补充说明）"
                 self.memory.add_assistant_message(answer)
                 self.last_run_status = "success"
                 emit("finish", {"content": answer, "iterations": iteration})
                 return answer
 
-            self.memory.add_assistant_message(content, calls)
+            self.memory.add_assistant_message(self._redact(content), calls)
             for call in calls:
                 self._observe(call, iteration, emit)
 

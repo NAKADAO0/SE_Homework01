@@ -105,3 +105,45 @@ def test_cli_mode_switch_rebinds_only_default_tools(tmp_path):
     cli.switch_mode("generation")
     assert cli.tool_registry is custom
     assert cli.tool_registry.get_tools_schema() == []
+
+
+def test_document_and_role_boundaries_are_enforced_by_the_pipeline(tmp_path):
+    p = session(tmp_path)
+    for name in ("one.py", "other.py"):
+        (tmp_path / name).write_text("first_value = 1", encoding="utf-8")
+    p.run_pipeline("one.py", instructions="核对唯一订单编号")
+    p.run_pipeline("one.py", instructions="继续说明")
+    sent = p.llm.chat.call_args.kwargs["messages"]
+    assert "核对唯一订单编号" in repr(sent)
+    assert repr(sent).count("first_value = 1") == 1
+    p.run_pipeline("one.py", task_type="explain")
+    assert "核对唯一订单编号" not in repr(p.llm.chat.call_args.kwargs["messages"])
+    p.run_pipeline("other.py", instructions="检查新文件")
+    assert "核对唯一订单编号" not in repr(p.llm.chat.call_args.kwargs["messages"])
+    (tmp_path / "other.py").write_text("second_value = 2", encoding="utf-8")
+    p.run_pipeline("other.py")
+    sent = repr(p.llm.chat.call_args.kwargs["messages"])
+    assert "检查新文件" not in sent and "first_value" not in sent and "second_value" in sent
+
+
+def test_recall_uses_the_users_question_without_static_hints_or_source(tmp_path):
+    p = session(tmp_path)
+    source = "invoice_total = 0"
+    p.reviewer_agent.memory.max_messages = 4
+    for focus in ("金额精度保留四位", "另一个话题", "确认金额精度"):
+        p.run_pipeline(source, source_kind="code", instructions=focus)
+    sent = p.llm.chat.call_args.kwargs["messages"]
+    assert "金额精度保留四位" in sent[-1]["content"]
+    assert repr(sent).count(source) == 1
+    assert p.reviewer_agent.memory.last_context.recalled[0].turn == 1
+    p.reset()
+    p.run_pipeline(source, instructions="确认金额精度")
+    assert "保留四位" not in repr(p.llm.chat.call_args.kwargs["messages"])
+
+
+def test_failed_requests_are_not_replayed_as_earlier_requirements(tmp_path):
+    p = session(tmp_path)
+    p.llm.chat.side_effect = [RuntimeError("busy"), LLMResponse(content='{"summary":"ok","issues":[]}')]
+    assert not p.run_pipeline("x=1", instructions="库存上限应为十件")["success"]
+    assert p.run_pipeline("x=1", instructions="确认库存上限")["success"]
+    assert "十件" not in repr(p.llm.chat.call_args.kwargs["messages"])

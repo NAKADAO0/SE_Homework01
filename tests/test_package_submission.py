@@ -32,6 +32,10 @@ def test_submission_archive_excludes_secrets_and_generated_files(tmp_path, monke
         ".streamlit/config.toml": "[theme]",
         "backend/app.py": "print('backend')",
         "docs/api_spec.md": "API",
+        "docs/WALKTHROUGH.md": "order review",
+        "docs/ACCEPTANCE.md": "acceptance tests",
+        "assets/02_order_recheck.png": "second review",
+        "assets/03_review_memory.png": "updated requirement",
         "order_log_42.txt": "runtime output",
         "coupon_access_log.txt": "runtime output",
         "order_logs/recent.txt": "runtime output",
@@ -58,6 +62,10 @@ def test_submission_archive_excludes_secrets_and_generated_files(tmp_path, monke
         ".streamlit/config.toml",
         "backend/app.py",
         "docs/api_spec.md",
+        "docs/WALKTHROUGH.md",
+        "docs/ACCEPTANCE.md",
+        "assets/02_order_recheck.png",
+        "assets/03_review_memory.png",
     }
 
 

@@ -8,7 +8,7 @@ from unicodedata import normalize
 
 MAX_NOTE_CHARS = 240
 _CREDENTIAL = re.compile(
-    r"(?i)\b(?:sk-[\w-]{8,}|gh[pousr]_\w{12,}|github[_-]pat[_-]\w+|AKIA[A-Z0-9]{16}|bearer\s+\S+)"
+    r"(?i)(?<![a-z0-9_])(?:sk-[\w-]{8,}|gh[pousr]_\w{12,}|github[_-]pat[_-]\w+|AKIA[A-Z0-9]{16}|bearer\s+\S+)"
     r"|(?:password|passwd|secret|token|api[_ -]?key|密钥|密码)[\"']?\s*[:=：]\s*\S"
     r"|-----BEGIN [\w ]*PRIVATE KEY|://[^\s/:]+:[^\s@]+@"
 )
@@ -16,6 +16,9 @@ _CODE = re.compile(
     r"```|~~~|^(?:async\s+)?(?:def|class|import|from|return|raise|print)\b"
     r"|^[\w.]+\s*=(?!=)|^\s*[{\[]|<\|(?:im_start|system)\|>", re.I
 )
+_TURN = re.compile(r"第\s*([一二三四五六七八九十]|[1-9]\d{0,6})\s*轮|\bturn\s+([1-9]\d{0,6})\b", re.I)
+_OVERVIEW = re.compile(r"(?:之前|此前|早先|前面|原来|最初|历史).{0,5}(?:要求|约定|限制|约束)|earlier requirements", re.I)
+_CONSTRAINT = re.compile(r"必须|不能|不得|禁止|请记住|应当|应为|需要|约定|务必|\b(?:must|shall|required)\b", re.I)
 _WORDS = re.compile(r"[a-z_]\w*|[\u3400-\u9fff]+", re.ASCII)
 _COMMON = frozenset("这个 那个 这些 之前 代码 检查 解释 继续 需要 请再 审查 处理 确认 review check this that the and for with please".split())
 
@@ -60,10 +63,18 @@ def _terms(text: str) -> set[str]:
 
 def retrieve(query: str, candidates: list[RecallHit], excluded: tuple[str, ...] = ()) -> tuple[RecallHit, ...]:
     """Rank distinct older requirements by shared identifiers and uncommon Chinese bigrams."""
-    wanted = _terms(query)
-    if not wanted:
-        return ()
     seen = {text.casefold() for text in (*excluded, query)}
+    explicit = _TURN.search(query)
+    if explicit:
+        label = explicit[1] or explicit[2]
+        turn = int(label) if label.isdecimal() else "一二三四五六七八九十".index(label) + 1
+        return tuple(hit for hit in candidates
+                     if hit.turn == turn and hit.text and hit.text.casefold() not in seen)
+
+    wanted = _terms(query)
+    overview = bool(_OVERVIEW.search(query))
+    if not wanted and not overview:
+        return ()
     matches = []
     frequency = Counter()
     for hit in reversed(candidates):
@@ -72,6 +83,8 @@ def retrieve(query: str, candidates: list[RecallHit], excluded: tuple[str, ...] 
             continue
         seen.add(key)
         overlap = wanted & _terms(hit.text)
+        if overview and _CONSTRAINT.search(hit.text):
+            overlap.add("requirement")
         if overlap:
             matches.append((hit, overlap))
             frequency.update(overlap)

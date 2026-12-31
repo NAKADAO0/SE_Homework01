@@ -122,3 +122,51 @@ def test_bad_tool_groups_cannot_replace_the_live_transcript(history):
     with pytest.raises(ValueError):
         memory.load_from_json(json.dumps({"history": history}))
     assert memory.to_json() == before
+
+
+@pytest.mark.parametrize("query, turn", [
+    ("请再核对第一轮的要求", 1), ("按照第 2 轮的要求复查", 2),
+    ("Repeat turn 2", 2), ("请回看第 99 轮", None),
+])
+def test_explicit_turn_reference_resolves_only_the_requested_turn(query, turn):
+    memory = ConversationMemory(max_messages=4)
+    for question in ("数组为空必须返回 0", "开票日跟随当地时区", "讨论 import 排序"):
+        exchange(memory, question)
+    memory.add_user_message(query)
+    memory.get_messages()
+    assert [entry.turn for entry in memory.last_context.recalled] == ([turn] if turn else [])
+
+
+def test_remembered_constraints_survive_a_generic_follow_up_but_not_unrelated_questions():
+    memory = ConversationMemory(max_messages=4)
+    exchange(memory, "价格必须以分为单位")
+    exchange(memory, "解释优惠函数")
+    exchange(memory, "继续说明日志")
+    memory.add_user_message("还记得之前的要求吗")
+    memory.get_messages()
+    assert [hit.turn for hit in memory.last_context.recalled] == [1]
+    memory.add_assistant_message("已答复")
+    memory.add_user_message("检查新的输入框")
+    memory.get_messages()
+    assert memory.last_context.recalled == ()
+
+
+def test_old_requirements_are_not_repeated_in_the_presence_of_a_pin():
+    memory = ConversationMemory(max_messages=4)
+    memory.notes.add("传入空数组必须返回 0")
+    exchange(memory, "传入空数组必须返回 0")
+    exchange(memory, "跟踪算法复杂度")
+    memory.add_user_message("空数组能返回 0 吗")
+    assert memory.get_messages()[-1]["content"].count("传入空数组必须返回 0") == 1
+    assert memory.last_context.recalled == ()
+
+
+def test_both_pins_and_recall_filter_credential_shapes_adjacent_to_chinese():
+    memory = ConversationMemory(max_messages=4)
+    text = "订单接口凭据为" + "sk-" + "x" * 24
+    with pytest.raises(ValueError):
+        memory.notes.add(text)
+    exchange(memory, text)
+    exchange(memory, "什么是列表")
+    memory.add_user_message("订单接口")
+    assert "x" * 24 not in repr(memory.get_messages())

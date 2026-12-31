@@ -118,8 +118,8 @@ def memory_command(agent: CodeMateAgent, line: str) -> bool:
     """Handle memory commands locally even if no API key is configured."""
     from codemate.note_store import NoteStore
 
-    command, _, value = line.partition(" ")
-    command, value = command.lower(), value.strip()
+    parts = line.split(maxsplit=1)
+    command, value = parts[0].lower(), parts[1] if len(parts) == 2 else ""
     if command not in {"/remember", "/forget", "/memory", "/recall", "/save", "/load", "/delete"}:
         return False
 

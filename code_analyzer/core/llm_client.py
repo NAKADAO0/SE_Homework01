@@ -44,6 +44,9 @@ class LLMClient:
         """将通用消息格式转换为 LangChain BaseMessage 序列"""
         return to_langchain_messages(messages)
 
+    def chat_json(self, messages: list[dict[str, Any]], tools: list[Any] | None = None) -> LLMResponse:
+        return self.chat(messages=messages, tools=tools, json_output=True)
+
     @retry(
         retry=retry_if_exception_type((APIConnectionError, APITimeoutError, RateLimitError, InternalServerError)),
         stop=stop_after_attempt(3),
@@ -55,6 +58,8 @@ class LLMClient:
         messages: List[Union[Dict[str, Any], BaseMessage]],
         tools: Optional[List[Any]] = None,
         temperature: Optional[float] = None,
+        *,
+        json_output: bool = False,
     ) -> LLMResponse:
         """
         统一大模型交互入口：基于 LangChain 消息协议与工具绑定执行
@@ -74,7 +79,12 @@ class LLMClient:
             runnable = model
 
         # 执行 LangChain 推理调用
-        ai_msg = runnable.invoke(lc_messages)
+        options = {}
+        if json_output and self.model == "deepseek-flash":
+            # Keep our tool schemas intact. Passing response_format directly to
+            # LangChain selects SDK auto-parsing, which requires strict tools.
+            options["extra_body"] = {"response_format": {"type": "json_object"}}
+        ai_msg = runnable.invoke(lc_messages, **options)
 
         if getattr(ai_msg, "invalid_tool_calls", None):
             raise ValueError("模型返回了无法解析的工具调用")

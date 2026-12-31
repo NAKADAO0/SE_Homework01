@@ -1,7 +1,7 @@
 """Messages shared by the model adapter and deterministic review policies."""
 
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 
 @dataclass
@@ -17,6 +17,14 @@ class LLMResponse:
 
 class ChatPolicy(Protocol):
     def chat(self, messages: list[dict[str, Any]], tools: list[Any] | None = None) -> LLMResponse:
+        ...
+
+
+@runtime_checkable
+class JsonChatPolicy(ChatPolicy, Protocol):
+    """Optional transport capability for agents that consume a JSON report."""
+
+    def chat_json(self, messages: list[dict[str, Any]], tools: list[Any] | None = None) -> LLMResponse:
         ...
 
 

@@ -200,11 +200,36 @@ def interactive():
 
 
 def review_once(args):
-    from codemate.review import review_file
-
+    if args.offline and args.task_file:
+        raise ValueError("--task-file 仅供在线审查使用，离线规则不读取自然语言题面。")
+    if args.fail_on and not args.offline:
+        raise ValueError("--fail-on 只适用于 --offline 的结构化报告。")
     if args.report:
         check_report_path(args.report, args.source, args.task_file)
+    if args.offline:
+        from code_analyzer.query.static_review import review_file
+        return review_file(args.source).model_dump(mode="json", exclude_none=True)
+    from codemate.review import review_file
     return review_file(args.source, args.task_file)
+
+
+def _show_static(result: dict, encoded: str, args) -> int:
+    from code_analyzer.query.verifier import Verifier
+    if args.json:
+        print(encoded)
+    else:
+        print(f"{result['source']} · 离线审查 · {result['summary']}")
+        for issue in result["issues"]:
+            print(f"L{issue.get('line', '?')}  {issue['severity']}  {issue['category']}")
+            print(f"  {issue['description']}\n  建议  {issue['suggestion']}")
+    if not result["syntax_valid"]:
+        return 2
+    if args.fail_on:
+        ranks = Verifier.SEVERITY_ORDER
+        threshold = ranks[args.fail_on.upper()]
+        if any(ranks[issue["severity"]] <= threshold for issue in result["issues"]):
+            return 3
+    return 0
 
 
 def main(argv=None):
@@ -224,6 +249,9 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     review = sub.add_parser("review", help="调用原审查 Agent，输出一次审查结果")
     review.add_argument("source", type=Path)
+    review.add_argument("--offline", action="store_true", help="只做本地 Python 静态检查，不调用模型或执行源码")
+    review.add_argument("--fail-on", choices=("low", "medium", "high", "critical"),
+                        help="离线模式达到指定风险等级时返回退出码 3")
     review.add_argument("--task-file", type=Path, help="UTF-8 题面或审查需求")
     review.add_argument("--json", action="store_true", help="将结果及工具轨迹输出为 JSON")
     review.add_argument("--report", type=Path, help="将同一结果写入 UTF-8 JSON 文件")
@@ -239,6 +267,8 @@ def main(argv=None):
     except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
+    if args.offline:
+        return _show_static(result, encoded, args)
     print(encoded if args.json else result["report"])
     return 0 if result["status"] == "success" else 1
 

@@ -1,11 +1,12 @@
 """Local FastAPI entry point. Each request gets fresh agent memory."""
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 
 from code_analyzer import __version__
 from code_analyzer.query.pipeline import CodePipeline
-from backend.schemas import CodeAnalyzeRequest, CommonResponse
+from code_analyzer.query.static_review import review_bytes
+from backend.schemas import CodeAnalyzeRequest, CommonResponse, StaticReviewRequest
 
 app = FastAPI(title="CodeMate", description="Python 代码审查与分析", version=__version__)
 pipeline = CodePipeline()
@@ -44,6 +45,16 @@ def _analyze(req: CodeAnalyzeRequest, task: str):
 @app.post("/api/pipeline/analyze", response_model=CommonResponse)
 def analyze_code(req: CodeAnalyzeRequest):
     return _analyze(req, req.task_type)
+
+
+@app.post("/api/review/static", response_model=CommonResponse)
+def static_review_endpoint(req: StaticReviewRequest):
+    """Check a single inline snapshot without a model, file access or execution."""
+    try:
+        report = review_bytes(req.code.encode("utf-8"))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return CommonResponse(data=report.model_dump(mode="json", exclude_none=True))
 
 
 @app.post("/api/review", response_model=CommonResponse)

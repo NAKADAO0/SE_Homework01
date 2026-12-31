@@ -3,7 +3,8 @@ Backend 请求与响应数据契约 (Pydantic)
 """
 
 from typing import Optional, List, Dict, Any, Literal
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from code_analyzer.query.static_review import MAX_SOURCE_BYTES
 
 
 class CodeAnalyzeRequest(BaseModel):
@@ -19,6 +20,12 @@ class CodeAnalyzeRequest(BaseModel):
         if not (self.code if self.code is not None else self.file_path).strip():
             raise ValueError("输入不能为空")
         return self
+
+
+class StaticReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(..., min_length=1, max_length=MAX_SOURCE_BYTES, description="需要本地审查的 Python 源码")
 
 
 class CommonResponse(BaseModel):

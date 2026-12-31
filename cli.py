@@ -44,7 +44,7 @@ def print_banner(agent: CodeMateAgent):
     info.add_row("模型", Text(config.model_name))
     info.add_row("密钥", "已配置" if config.has_valid_api_key() else "未配置")
     info.add_row("执行工具", "已启用，仅限可信代码" if config.allow_execution else "已关闭")
-    info.add_row("命令", "/mode  /tools  /clear  /help  /exit")
+    info.add_row("命令", "/mode  /tools  /memory  /clear  /help  /exit")
     console.print(Panel(info, title="CodeMate", border_style="blue"))
 
 
@@ -77,7 +77,10 @@ def show_help():
     help_md = f"""
 - `/mode <name>` 切换模式，可选 {", ".join(MODE_PROMPTS)}。
 - `/tools` 查看已注册的工具。运行 Python 和 pytest 需另行开启执行权限。
-- `/clear` 清空会话记忆。
+- `/remember 要求` 固定一条要求，`/forget 编号` 取消固定。
+- `/memory` 查看固定要求和上次检索依据。`/recall on` 或 `/recall off` 控制早期要求检索。
+- `/save 名称` 在本机另存固定要求，`/load 名称` 替换当前要求，`/delete 名称` 删除已保存的要求文件。
+- `/clear` 清空本次会话和固定要求，保留主动另存的文件。
 - `/help` 查看帮助。
 - `/exit` 或 `quit` 退出程序。
 
@@ -109,6 +112,60 @@ def make_step_callback():
         elif event_type == "max_iterations":
             console.print("已达到本次会话的工具调用轮次上限。", style="bold red")
     return on_step
+
+
+def memory_command(agent: CodeMateAgent, line: str) -> bool:
+    """Handle memory commands locally even if no API key is configured."""
+    from codemate.note_store import NoteStore
+
+    parts = line.split(maxsplit=1)
+    command, value = parts[0].lower(), parts[1] if len(parts) == 2 else ""
+    if command not in {"/remember", "/forget", "/memory", "/recall", "/save", "/load", "/delete"}:
+        return False
+
+    memory = agent.memory
+    notes = memory.notes
+    try:
+        if command == "/memory":
+            usage = memory.last_context
+            status = "开启" if memory.recall_enabled else "关闭"
+            console.print(f"早期要求检索已{status} · 固定 {len(notes.items)} 条")
+            for number, item in enumerate(notes.items, 1):
+                console.print(Text(f"{number}. {item}"))
+            if usage.total_turns:
+                console.print(f"最近一次请求带入 {usage.recent_turns} 轮对话，"
+                              f"检索到 {len(usage.recalled)} 条早期要求。")
+                for hit in usage.recalled:
+                    console.print(Text(f"第 {hit.turn} 轮 · {hit.text}"))
+        elif command == "/remember":
+            notes.add(value, secret=agent.config.api_key)
+            console.print(f"已固定第 {len(notes.items)} 条要求。")
+        elif command == "/forget":
+            if not value.isdecimal() or len(value) > 2:
+                raise ValueError("请使用 /forget 加固定要求编号。")
+            notes.forget(int(value))
+            console.print("已移除此条固定要求。")
+        elif command == "/recall":
+            if value not in ("on", "off"):
+                raise ValueError("请使用 /recall on 或 /recall off。")
+            memory.recall_enabled = value == "on"
+            console.print("早期要求检索已开启。" if memory.recall_enabled else "早期要求检索已关闭。")
+        else:
+            store = NoteStore(agent.config.workspace_dir)
+            if command == "/save":
+                store.save(value, notes)
+                console.print("固定要求已另存到本机，未保存对话及工具记录。")
+            elif command == "/load":
+                notes.replace(store.load(value, secret=agent.config.api_key))
+                console.print("已替换当前固定要求，请用 /memory 核对。")
+            else:
+                store.delete(value)
+                console.print("已删除本机要求文件。当前会话保持不变。")
+    except ValueError as exc:
+        console.print(Text(str(exc), style="red"))
+    except OSError:
+        console.print("无法读写本机要求文件，请检查目录权限。", style="red")
+    return True
 
 
 def interactive():
@@ -147,6 +204,8 @@ def interactive():
                 continue
             elif user_input.lower() == "/tools":
                 show_tools(agent)
+                continue
+            elif memory_command(agent, user_input):
                 continue
             elif user_input.lower() == "/clear":
                 agent.reset()

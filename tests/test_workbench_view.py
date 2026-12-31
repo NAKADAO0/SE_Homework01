@@ -86,3 +86,61 @@ def test_preview_is_bounded_even_for_large_sources():
     html = code_html("value = 1\n" * 505, [])
     assert html.count('class="cm-row ') == 500
     assert "前 500 行" in html
+
+
+def test_manage_notes_while_offline_without_creating_a_policy(app):
+    app.text_input(key="note_text_1").input("金额分支禁止四舍五入")
+    app.button(key="pin_requirement").click().run()
+    assert app.session_state["review_notes"].items == ("金额分支禁止四舍五入",)
+    assert app.session_state["analysis_result"]["model_calls"] == 0
+    assert "pipeline" not in app.session_state
+    app.button(key="unpin_1").click().run()
+    assert app.session_state["review_notes"].items == ()
+    app.text_input(key="note_text_1").input("空订单号应被拒绝")
+    app.button(key="pin_requirement").click().run()
+    app.button(key="load_example").click().run()
+    assert app.session_state["review_notes"].items == ()
+
+
+def test_online_context_and_user_controls_are_local_to_the_open_document(app, monkeypatch):
+    from unittest.mock import Mock
+    from code_analyzer.core.chat import LLMResponse
+
+    policy = Mock(use_langchain_tools=False)
+    policy.chat.return_value = LLMResponse(content='{"summary":"已分析","issues":[]}')
+    monkeypatch.setattr("code_analyzer.query.pipeline.live_client", lambda config: policy)
+    app.session_state["config"] = Config(api_key="local-fixture", read_environment=False)
+    app.segmented_control(key="mode").select("在线模型").run()
+    app.text_input(key="note_text_1").input("保留订单行的顺序")
+    app.button(key="pin_requirement").click().run()
+    assert not policy.chat.called
+
+    def request(text):
+        app.text_input(key="prompt_1").input(text)
+        app.button(key="run_live").click().run()
+        return policy.chat.call_args.kwargs["messages"]
+
+    assert "保留订单行的顺序" in request("退款手续费为五元")[-1]["content"]
+    app.session_state["pipeline"].reviewer_agent.memory.max_messages = 4
+    request("运单校验")
+    message = request("确认退款手续费")
+    assert "五元" in message[-1]["content"]
+    assert app.session_state["memory_usage"].recalled[0].turn == 1
+    assert "五元" not in repr(app.session_state["analysis_result"]["events"])
+    app.toggle(key="recall_enabled").set_value(False).run()
+    assert "五元" not in repr(request("再次确认退款手续费"))
+    app.button(key="reset_memory").click().run()
+    assert not app.session_state["chat_messages"]
+    assert not app.session_state["review_notes"].items
+    assert app.session_state["memory_usage"] is None
+    sent = request("审查退款")
+    assert len(sent) == 2 and "保留订单行" not in repr(sent)
+    assert policy.chat.call_count == 5
+
+
+def test_invalid_note_is_rejected_without_affecting_the_report(app):
+    app.text_input(key="note_text_1").input("token=not-to-store")
+    app.button(key="pin_requirement").click().run()
+    assert not app.session_state["review_notes"].items
+    assert any("密钥" in error.value for error in app.error)
+    assert app.session_state["analysis_result"]["model_calls"] == 0

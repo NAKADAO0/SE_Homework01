@@ -20,10 +20,10 @@ def resolve_workspace_path(path, workspace_dir=None):
     if not candidate.is_relative_to(root):
         raise PermissionError("路径必须位于配置的工作目录内")
     relative = candidate.relative_to(root)
-    if any(part.casefold() == ".git" or
+    if any(part.casefold() in (".git", ".codemate") or
            (part.casefold().startswith(".env") and part.casefold() != ".env.example")
            for part in relative.parts):
-        raise PermissionError("禁止工具访问凭证或 Git 元数据")
+        raise PermissionError("禁止工具访问凭证、会话要求或 Git 元数据")
     return candidate
 
 

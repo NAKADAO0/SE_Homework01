@@ -19,14 +19,22 @@ class CodeMateAgent(AgentRuntime):
     ):
         self.current_mode = mode
         settings = config or Config.from_env()
-        registry = tool_registry or get_default_tool_registry(
-            workspace_dir=settings.workspace_dir, allow_execution=settings.allow_execution
-        )
+        self._owns_registry = tool_registry is None
+        registry = tool_registry or self._tools(settings, mode)
         session = memory or ConversationMemory(system_prompt=get_system_prompt_for_mode(mode))
         super().__init__(name="CodeMateAgent", config=settings, memory=session,
                          registry=registry, policy=llm)
 
+    @staticmethod
+    def _tools(config: Config, mode: str) -> ToolRegistry:
+        return get_default_tool_registry(
+            workspace_dir=config.workspace_dir, allow_execution=config.allow_execution,
+            allow_writes=mode.lower() in {"general", "generation"},
+        )
+
     def switch_mode(self, mode: str) -> None:
+        if self._owns_registry:
+            self._bind_tools(self._tools(self.config, mode))
         self.memory.set_system_prompt(get_system_prompt_for_mode(mode))
         self.current_mode = mode
 

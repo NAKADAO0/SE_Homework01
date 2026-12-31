@@ -8,11 +8,12 @@ from .exec_tools import execute_python_code, run_pytest
 from .analysis_tools import lint_code
 
 
-def get_default_tool_registry(workspace_dir=None, allow_execution=False) -> ToolRegistry:
+def get_default_tool_registry(workspace_dir=None, allow_execution=False, *, allow_writes=True) -> ToolRegistry:
     """初始化并注册全部核心代码工具的注册中心实例"""
     registry = ToolRegistry(workspace_dir=workspace_dir, allow_execution=allow_execution)
     registry.register(read_file)
-    registry.register(write_file)
+    if allow_writes:
+        registry.register(write_file)
     registry.register(list_directory)
     registry.register(execute_python_code)
     registry.register(run_pytest)

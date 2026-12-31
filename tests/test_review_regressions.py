@@ -193,9 +193,10 @@ def test_successful_web_review_keeps_source_and_pending_status():
     at.session_state["config"] = p.config
     at.session_state["active_code"] = original
     at.session_state["baseline_code"] = original
-    at.session_state["pending_task"] = {"task_type": "review", "prompt": "审查"}
+    at.session_state["pending_task"] = {"task_type": "review", "prompt": "重点检查 name 字段为空时的行为"}
     at.run()
     assert not at.exception
+    assert "重点检查 name 字段为空时的行为" in p.llm.chat.call_args.kwargs["messages"][-1]["content"]
     assert at.session_state["active_code"] == original
     assert [i.category for i in at.session_state["detected_issues"]] == ["缺失键"]
     assert all("已直接修复" not in m.value and "均已自动应用" not in m.value

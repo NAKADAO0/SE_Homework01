@@ -40,11 +40,14 @@ class AgentRuntime:
         self.name = name
         self.config = config
         self.memory = memory
-        self.tool_registry = registry
         self.llm = policy if policy is not None else live_client(config)
+        self._bind_tools(registry)
+        self.last_run_status = "idle"
+
+    def _bind_tools(self, registry: ToolRegistry) -> None:
+        self.tool_registry = registry
         self.langchain_tools = (registry.to_langchain_tools()
                                 if getattr(self.llm, "use_langchain_tools", False) else [])
-        self.last_run_status = "idle"
 
     def reset(self) -> None:
         self.memory.clear()

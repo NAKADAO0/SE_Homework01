@@ -147,8 +147,7 @@ def interactive():
         if manual_key.strip():
             config.api_key = manual_key.strip()
 
-    agent = CodeMateAgent(config=config)
-    agent.switch_mode("review")
+    agent = CodeMateAgent(config=config, mode="review")
     on_step_cb = make_step_callback()
 
     console.print("\n[bold green]Ready! CodeReviewerAgent 审查专家已就绪。请输入审查需求或代码路径（如 '审查 samples/demo_shopping_cart.py'，输入 /help 查看指引，输入 /exit 退出）：[/bold green]\n")

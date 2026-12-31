@@ -58,6 +58,22 @@ def test_code_pipeline_mock_run():
     assert "代码审查完成" in result["phase2"]["report"]
 
 
+def test_plain_text_review_keeps_the_static_findings_and_original_answer():
+    class TextOnly:
+        def chat(self, messages, tools=None):
+            return LLMResponse(content="空列表会导致除零。")
+
+    result = CodePipeline(llm=TextOnly()).run_pipeline(
+        "def average(values):\n    return sum(values) / len(values)\n"
+    )
+    assert result["success"]
+    assert result["phase2"]["raw_report"] == "空列表会导致除零。"
+    assert result["phase2"]["llm_issues"] == []
+    assert result["issues"] == result["phase1"]["rule_issues"]
+    assert [issue["line"] for issue in result["issues"]] == [2]
+    assert "静态" in result["warnings"][0] and "评分" not in result["warnings"][0]
+
+
 def test_parse_user_intent_and_prompt():
     from web_app import parse_user_intent_and_prompt
 

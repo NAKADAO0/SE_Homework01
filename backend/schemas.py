@@ -2,7 +2,7 @@
 Backend 请求与响应数据契约 (Pydantic)
 """
 
-from typing import Optional, List, Dict, Any, Literal
+from typing import Optional, Dict, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from code_analyzer.query.static_review import MAX_SOURCE_BYTES
 

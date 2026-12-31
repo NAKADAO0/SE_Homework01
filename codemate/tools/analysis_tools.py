@@ -2,9 +2,7 @@
 代码静态分析工具：利用 Python AST 语法树对代码进行语法合规性检查、结构剖析与基础代码异味检测。
 """
 
-import ast
-from pathlib import Path
-from typing import Dict, Any, List
+from typing import Dict, Any
 from .registry import tool
 from .policy import resolve_workspace_path
 

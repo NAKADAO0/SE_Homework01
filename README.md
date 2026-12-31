@@ -1,0 +1,53 @@
+# Lab1 · Python 代码审查 Agent
+
+给出一份 Python 源码，先用 AST 提取静态线索，再由一个审查 Agent 调用工具、核对问题并给出建议。支持命令行、Streamlit 和 FastAPI。审查保留输入文件，重构结果需要用户预览并确认。
+
+[开发与验证记录](docs/ITERATIONS.md) · [架构设计](Design.md) · [API 说明](docs/api_spec.md)
+
+## 先试一个能复现的错误
+
+在仓库根目录打开 PowerShell。以下命令使用 Python 3.12。首次安装依赖需要访问软件包源。若已备好本地依赖，可跳过安装。
+
+```powershell
+python -m pip install -r requirements.txt
+python cli.py acm-review samples/cses1643_v1.py --report build/review.json
+```
+
+在 Linux 或 macOS 可在自己的 Python 环境安装 `requirements.txt` 后，执行 `python cli.py acm-review samples/cses1643_v1.py --report build/review.json`。
+
+| 输入 | 正确结果 | 示例程序实际返回 |
+| --- | ---: | ---: |
+| `[-1, 3, -2, 5, 3, -5, 2, 2]` | 9 | 9 |
+| `[-8, -3, -5]` | −3 | 0 |
+
+第 8 行使用 `max(0, ending + value)`，允许选择空子数组。题目要求子数组非空，所以全负数时应从首元素开始计算。打开报告可查看第 8 行原文、工具轨迹摘要、两个样例和修改建议。
+
+此演示使用离线策略，不读取密钥，不调用模型。它只接受限定形式的 `solve(values)`，提取函数后在子进程中验证两个输入。请只使用可信样例。退出码 0 表示报告生成成功，报告中的 `changes_requested` 表示程序还需修改。
+
+## 审查自己的文件
+
+将模型密钥放在本地环境变量或未跟踪的 `.env` 中。参考 [配置示例](.env.example) 设置模型和地址。下列命令会把审查所需内容发给所选服务，运行前请确认文件适合发送。
+
+```powershell
+python cli.py review samples/simple_demo.py --json --report build/live-review.json
+python cli.py
+```
+
+可为 `review` 添加 `--task-file task.txt`。单次在线审查仅向工具提供目标文件的临时副本，使用读取和静态检查工具。交互命令行支持多轮对话，用 `/tools` 查看工具，用 `/clear` 重置历史。模型未配置时会给出错误提示。
+
+## Web 和 API
+
+在 Windows 双击 `start_all.bat`，或在命令行执行 `python launcher.py start`。保留启动窗口。打开 [审查工作台](http://127.0.0.1:8501) 或 [API 文档](http://127.0.0.1:8000/docs)。按 Ctrl+C 或双击 `kill_all.bat` 停止这一份工程启动的服务。端口占用时启动器退出，原服务继续运行。
+
+当前审查只展示发现和建议。重构预览通过基本完整性检查后，可由用户决定是否应用，再重新审查并测试。默认关闭通用代码执行。子进程有超时限制，不能替代操作系统隔离。
+
+## 验证和打包
+
+```powershell
+python -m pytest tests -q -rs
+python package_submission.py 10086 张三
+```
+
+示例身份仅用于说明命令格式。正式打包请替换为本人学号和姓名。脚本按白名单打包源代码、测试、示例、说明和启动器，排除本地凭据、Git、运行记录和课件。可选视频需在调用 `package_project` 时通过 `extra_files` 显式指定。
+
+测试覆盖工具调用、输入和输出边界、报告解析、Web 和 API、启动器、打包失败恢复。详见 [迭代与复核步骤](docs/ITERATIONS.md)。

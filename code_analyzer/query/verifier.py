@@ -1,0 +1,69 @@
+"""
+结果校验与去重聚合器 (Verifier & Dedup)
+"""
+
+import json
+import re
+from typing import List
+from ..schemas.code_types import CodeSmellItem, ReviewReport, RiskSeverity
+
+
+class Verifier:
+    """缺陷去重与严重度定级器"""
+
+    SEVERITY_ORDER = {
+        RiskSeverity.CRITICAL: 0,
+        RiskSeverity.HIGH: 1,
+        RiskSeverity.MEDIUM: 2,
+        RiskSeverity.LOW: 3,
+    }
+
+    @staticmethod
+    def parse_review(answer: str, source: str) -> tuple[ReviewReport, list[str]]:
+        """Validate model and offline answers against the exact source being reviewed."""
+        text = answer.strip()
+        if text.startswith("```"):
+            text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
+        try:
+            data = json.loads(text)
+            if not isinstance(data, dict) or not isinstance(data.get("issues"), list):
+                raise ValueError("缺少 issues 数组")
+        except ValueError as exc:
+            return ReviewReport(summary=answer), [f"未返回有效结构化问题，评分仅基于静态线索：{exc}"]
+
+        report = ReviewReport(summary=str(data.get("summary", "审查完成")))
+        warnings = []
+        lines = source.splitlines()
+        for item in data["issues"]:
+            try:
+                # Pydantic's int coercion would turn JSON true into a reference to line 1.
+                if isinstance(item, dict) and isinstance(item.get("line"), bool):
+                    raise ValueError("行号不能为布尔值")
+                issue = CodeSmellItem.model_validate(item)
+                if issue.line is None or not 1 <= issue.line <= len(lines):
+                    raise ValueError("行号超出源码范围")
+                issue.snippet = lines[issue.line - 1].strip()
+                issue.fix_code = None
+                report.issues.append(issue)
+            except (ValueError, TypeError) as exc:
+                warnings.append(f"忽略无效审查问题：{exc}")
+        return report, warnings
+
+    @classmethod
+    def dedup_and_sort(cls, items: List[CodeSmellItem]) -> List[CodeSmellItem]:
+        """按行号和分类去重，并依风险严重度升序排序"""
+        seen = set()
+        deduped: List[CodeSmellItem] = []
+
+        for item in items:
+            key = (item.line, item.category)
+            if key not in seen:
+                seen.add(key)
+                deduped.append(item)
+
+        # 排序：先按严重度，再按行号
+        deduped.sort(key=lambda x: (
+            cls.SEVERITY_ORDER.get(x.severity, 99),
+            x.line if x.line is not None else 99999
+        ))
+        return deduped

@@ -20,7 +20,7 @@ class Verifier:
 
     @staticmethod
     def parse_review(answer: str, source: str) -> tuple[ReviewReport, list[str]]:
-        """Validate model and offline answers against the exact source being reviewed."""
+        """Validate the model's structured findings against the submitted source."""
         text = answer.strip()
         if text.startswith("```"):
             text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
@@ -29,7 +29,7 @@ class Verifier:
             if not isinstance(data, dict) or not isinstance(data.get("issues"), list):
                 raise ValueError("缺少 issues 数组")
         except ValueError as exc:
-            return ReviewReport(summary=answer), [f"未返回有效结构化问题，评分仅基于静态线索：{exc}"]
+            return ReviewReport(summary=answer), [f"无法解析模型的问题列表，已保留原始回答。列表仅包含静态检查结果（{exc}）。"]
 
         report = ReviewReport(summary=str(data.get("summary", "审查完成")))
         warnings = []

@@ -1,9 +1,17 @@
 """Submission archives contain project sources without local secrets or run output."""
 
+from pathlib import Path
 from zipfile import ZipFile
+
 import pytest
 
 import package_submission
+
+
+def test_packaged_root_files_are_part_of_the_current_project():
+    root = Path(package_submission.__file__).resolve().parent
+    missing = {name for name in package_submission.ROOT_FILES if not (root / name).is_file()}
+    assert not missing
 
 
 def test_submission_archive_excludes_secrets_and_generated_files(tmp_path, monkeypatch):

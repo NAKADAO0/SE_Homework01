@@ -1,17 +1,5 @@
-from .code_types import (
-    RiskSeverity,
-    CodeSmellItem,
-    ReviewReport,
-    TestExecutionResult,
-    ExplanationReport,
-    RefactorPlan,
-)
+"""代码审查结果的数据模型。"""
 
-__all__ = [
-    "RiskSeverity",
-    "CodeSmellItem",
-    "ReviewReport",
-    "TestExecutionResult",
-    "ExplanationReport",
-    "RefactorPlan",
-]
+from .code_types import CodeSmellItem, ReviewReport, RiskSeverity
+
+__all__ = ["CodeSmellItem", "ReviewReport", "RiskSeverity"]

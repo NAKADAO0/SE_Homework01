@@ -14,12 +14,13 @@ from pathlib import Path
 ROOT_FILES = {
     ".env.example", ".gitignore", "README.md", "Design.md",
     "Desgin.md", "requirements.txt", "web_app.py", "cli.py", "demo_run.py",
-    "sample_hello.py", "package_submission.py", "launcher.py", "start_all.bat", "kill_all.bat",
-    "order_summary_review.py", "order_summary_review_fixed.py", "shopping_cart_review.py",
+    "package_submission.py", "launcher.py", "start_all.bat", "kill_all.bat",
 }
 SOURCE_DIRS = {"backend", "code_analyzer", "codemate", "samples", "tests"}
 MATERIALS = {
     ".streamlit/config.toml", "docs/api_spec.md",
+}
+OPTIONAL_SCREENSHOTS = {
     "assets/01_workbench_overview.png", "assets/02_react_agent_loop.png",
     "assets/03_risk_dashboard_and_diff.png", "assets/04_auto_fix_and_audit_report.png",
 }
@@ -32,7 +33,7 @@ def _linked(path: Path) -> bool:
 
 def submission_files(root_dir: Path):
     """Include reviewed materials and source trees, leaving local records out."""
-    for name in sorted(ROOT_FILES | MATERIALS):
+    for name in sorted(ROOT_FILES | MATERIALS | OPTIONAL_SCREENSHOTS):
         relative = Path(name)
         path = root_dir / relative
         if path.parent.is_dir() and not _linked(path.parent) and path.is_file() and not _linked(path):

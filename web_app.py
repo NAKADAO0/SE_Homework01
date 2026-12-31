@@ -13,13 +13,11 @@ CodeMate AI IDE - 现代智能代码研发与审查工作台
 """
 
 import sys
-import ast
 import os
-import re
 import difflib
 import html
 from pathlib import Path
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, List, Optional
 import streamlit as st
 import streamlit.components.v1 as components
 
@@ -29,172 +27,9 @@ from code_analyzer.query.pipeline import CodePipeline
 from code_analyzer.schemas.code_types import RiskSeverity, CodeSmellItem
 
 
-DEFAULT_REFACTORED_SHOPPING_CART = '''"""
-重构优化版本：电商购物车与结算模块 (Refactored ShoppingCart)
-已应用设计模式并消除所有已识别的缺陷与代码风险隐患：
-1. 策略模式 (Strategy Pattern) 解耦折扣计算，消除硬编码 if-elif
-2. 上下文管理器 (Context Manager `with`) 确保日志文件句柄安全释放
-3. 边界安全防御：判空保护，杜绝 ZeroDivisionError 与 ValueError
-4. 异常精细化：剔除裸 except，精准捕获业务异常
-"""
-
-import time
-from abc import ABC, abstractmethod
-from typing import Dict, List, Optional
-
-
-class DiscountStrategy(ABC):
-    """折扣策略抽象基类 (Strategy Pattern)"""
-    @abstractmethod
-    def calculate_discount(self, total: float, items: List[Dict]) -> float:
-        pass
-
-
-class VIPCouponStrategy(DiscountStrategy):
-    """VIP 会员九折策略"""
-    def calculate_discount(self, total: float, items: List[Dict]) -> float:
-        return total * 0.1
-
-
-class MinusCouponStrategy(DiscountStrategy):
-    """满减优惠券策略 (满减 50 元，防御超出总额)"""
-    def calculate_discount(self, total: float, items: List[Dict]) -> float:
-        discount = 50.0
-        return min(discount, total)
-
-
-class ShareCouponStrategy(DiscountStrategy):
-    """分享裂变优惠券策略 (判空防御除零 ZeroDivisionError)"""
-    def calculate_discount(self, total: float, items: List[Dict]) -> float:
-        if not items:
-            return 0.0
-        avg_per_item = total / len(items)
-        return avg_per_item * 0.5
-
-
-COUPON_STRATEGIES: Dict[str, DiscountStrategy] = {
-    "VIP90": VIPCouponStrategy(),
-    "MINUS50": MinusCouponStrategy(),
-    "SHARE_DISCOUNT": ShareCouponStrategy(),
-}
-
-
-class ShoppingCart:
-    """购物车类：重构后具备完整的安全防御与向后兼容接口"""
-
-    def __init__(self, user_id: str):
-        self.user_id = user_id
-        self.items: List[Dict] = []
-
-    def add_item(self, name: str, price: float, qty: int = 1) -> None:
-        """添加商品：增加输入边界校验，禁止负数价格与数量"""
-        if price < 0 or qty <= 0:
-            raise ValueError("商品单价与数量必须为正数")
-        self.items.append({"name": name, "price": float(price), "qty": int(qty)})
-
-    def get_total_price(self) -> float:
-        """计算总价：安全迭代累计"""
-        return sum(item["price"] * item["qty"] for item in self.items)
-
-    def apply_coupon(self, coupon_code: str) -> float:
-        """
-        计算优惠券折扣：
-        1. 使用策略模式消除硬编码 if-elif
-        2. 防御空列表除零异常
-        3. 使用 with 语句确保日志句柄安全关闭
-        """
-        total = self.get_total_price()
-        strategy = COUPON_STRATEGIES.get(coupon_code)
-        discount = strategy.calculate_discount(total, self.items) if strategy else 0.0
-
-        # 安全写入审计日志，使用上下文管理器确保释放
-        try:
-            with open("coupon_access_log.txt", "a", encoding="utf-8") as f:
-                f.write(f"User {self.user_id} applied {coupon_code} at {time.time()}\\n")
-        except IOError:
-            pass
-
-        final_price = max(0.0, total - discount)
-        return round(final_price, 2)
-
-    def get_most_expensive_item(self) -> Optional[Dict]:
-        """获取单价最高商品：空购物车时防御性返回 None，杜绝 ValueError"""
-        if not self.items:
-            return None
-        return max(self.items, key=lambda x: x["price"])
-
-
-def batch_checkout_users(user_carts: Dict[str, ShoppingCart], discount_ratio: float) -> Dict[str, float]:
-    """批量结算：增加折扣比例校验与精细化异常处理，消除裸 except"""
-    if not (0.0 <= discount_ratio <= 1.0):
-        raise ValueError("折扣比例必须在 0.0 至 1.0 之间")
-
-    results = {}
-    for uid, cart in user_carts.items():
-        try:
-            total = cart.get_total_price()
-            res = total * (1.0 - discount_ratio)
-            results[uid] = round(res, 2)
-        except Exception:
-            results[uid] = 0.0
-    return results
-'''
-
-
-def extract_best_refactored_code(answer: str, original_code: str) -> Optional[str]:
-    """Only offer a complete marked module preserving public definitions; runtime remains unverified."""
-    def public_names(tree):
-        return {n.name for n in tree.body
-                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-                and not n.name.startswith("_")}
-    try:
-        required = public_names(ast.parse(original_code))
-    except SyntaxError:
-        return None
-    blocks = re.findall(r"```python\s*\n(.*?)```", answer, flags=re.DOTALL)
-    for block in reversed(blocks):
-        if not block.strip().startswith(("# FULL_REFACTORED_CODE", "# REFACTORED_FULL_CODE")):
-            continue
-        try:
-            tree = ast.parse(block)
-        except SyntaxError:
-            continue
-        if not required.issubset(public_names(tree)):
-            continue
-        if any(isinstance(n, ast.Pass) or (isinstance(n, ast.Constant) and n.value is Ellipsis)
-               for n in ast.walk(tree)):
-            continue
-        return block.strip()
-    return None
-
-
-def extract_pasted_code(text: str) -> Optional[str]:
-    """智能检测并提取用户在对话框或输入流中粘贴的 Python 源码"""
-    if not text:
-        return None
-    cleaned = text.strip()
-    # 1. 优先提取被 ```python ... ``` 或 ``` ... ``` 包裹的代码块
-    code_match = re.search(r"```(?:python)?\s*(.*?)\s*```", cleaned, re.DOTALL)
-    if code_match:
-        extracted = code_match.group(1).strip()
-        if len(extracted) > 10:
-            return extracted
-
-    # 2. 判断输入文本本身是否为多行 Python 源代码 (具有典型的函数/类/导包/控制流特征)
-    lines = [line.strip() for line in cleaned.splitlines() if line.strip()]
-    if len(lines) >= 3:
-        code_keywords = [
-            "def ", "class ", "import ", "from ", "return ", "if ",
-            "for ", "while ", "try:", "except", "with open", "print("
-        ]
-        match_count = sum(
-            1 for kw in code_keywords
-            if any(line.startswith(kw) or (" " + kw in line) for line in lines)
-        )
-        if match_count >= 2:
-            return cleaned
-
-    return None
+from code_analyzer.workbench.intent import (
+    extract_best_refactored_code, extract_pasted_code, parse_user_intent_and_prompt,
+)
 
 
 HELP_COMMANDS_CARD = """
@@ -217,65 +52,6 @@ HELP_COMMANDS_CARD = """
 - *“这段代码的时间和空间复杂度是多少”* ➔ 自动触发 **解释 Agent**
 - *“直接粘贴一段 Python 源码”* ➔ 自动识别并载入中间工作台！
 """
-
-
-def parse_user_intent_and_prompt(text: str) -> Tuple[str, str, bool]:
-    """
-    智能解析用户输入的内容，判断是斜杠快捷指令、自然语言还是指令帮助请求。
-    返回: (task_type, formatted_prompt, is_help)
-    task_type: 'review' | 'refactor' | 'test' | 'explain' | 'help'
-    """
-    cleaned = text.strip()
-    lower = cleaned.lower()
-
-    # 1. 帮助指令触发
-    if lower in ("/", "/?", "/help", "/帮助", "帮助", "help", "指南"):
-        return "help", "", True
-
-    # 2. 中英文斜杠快捷指令
-    if lower.startswith(("/review", "/审查", "/代码审查", "/查错", "/审计")):
-        parts = cleaned.split(maxsplit=1)
-        user_req = parts[1] if len(parts) > 1 else ""
-        prompt = f"/review: {user_req}" if user_req else "/review: 请对当前代码进行全维度的深度全面代码审查，深入排查除零、未关文件、越界与异常掩盖等隐患，并给出修复建议与对比代码"
-        return "review", prompt, False
-
-    elif lower.startswith(("/refactor", "/重构", "/代码重构", "/优化", "/改写")):
-        parts = cleaned.split(maxsplit=1)
-        user_req = parts[1] if len(parts) > 1 else ""
-        prompt = f"/refactor: {user_req}" if user_req else "/refactor: 请重构当前代码，识别代码坏味道、消除冗余与紧耦合，应用合适的设计模式优化代码结构并提升可维护性"
-        return "refactor", prompt, False
-
-    elif lower.startswith(("/test", "/测试", "/生成测试", "/单测", "/pytest")):
-        parts = cleaned.split(maxsplit=1)
-        user_req = parts[1] if len(parts) > 1 else ""
-        prompt = f"/test: {user_req}" if user_req else "/test: 请为当前代码生成全分支覆盖的 pytest 单元测试用例，并在沙箱中执行验证"
-        return "test", prompt, False
-
-    elif lower.startswith(("/explain", "/解释", "/代码解释", "/讲解", "/复杂度")):
-        parts = cleaned.split(maxsplit=1)
-        user_req = parts[1] if len(parts) > 1 else ""
-        prompt = f"/explain: {user_req}" if user_req else "/explain: 请详细解释当前代码的核心执行流程，评估渐进式时空复杂度，并解析关键变量状态变迁"
-        return "explain", prompt, False
-
-    # 3. 自然语言意图智能识别 (无需加 /)
-    # 测试用例意图
-    if any(k in lower for k in ["测试", "单测", "pytest", "单元测试", "用例", "test case", "覆盖率"]):
-        return "test", f"/test: 针对当前代码，请执行测试任务：{cleaned}", False
-
-    # 重构优化意图
-    elif any(k in lower for k in ["重构", "优化结构", "坏味道", "解耦", "设计模式", "提高可读性", "消除冗余", "代码重写"]):
-        return "refactor", f"/refactor: 针对当前代码，请执行重构任务：{cleaned}", False
-
-    # 解释与复杂度意图
-    elif any(k in lower for k in ["解释", "讲解", "复杂度", "时空复杂度", "执行流程", "怎么运行", "什么意思", "代码逻辑", "原理"]):
-        return "explain", f"/explain: 针对当前代码，请进行代码解释与复杂度分析：{cleaned}", False
-
-    # 审查与找Bug意图 (默认优先)
-    elif any(k in lower for k in ["审查", "检查", "查错", "找bug", "漏洞", "除零", "越界", "泄漏", "隐患", "安全", "风险", "质量", "排查"]):
-        return "review", f"/review: 针对当前代码，请排查以下问题：{cleaned}", False
-
-    # 兜底自定义需求 -> 作为 review 智能体处理
-    return "review", f"针对当前中间源码，我的具体修改/审查需求是：{cleaned}", False
 
 
 def render_code_with_risk_highlights(

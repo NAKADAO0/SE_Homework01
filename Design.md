@@ -65,13 +65,17 @@ flowchart TD
 | 早期要求 | 当前角色，可关闭 | 从窗口外已完成的用户提问中筛选简短单行文本。支持明确轮次、英文标识符、连续两个汉字和“之前的要求”等追问。返回至多 3 条，附原轮次。 |
 | 固定要求 | 同一文档中的所有专家 | 用户主动维护。按原文去重，与检索结果去重。清空不会删除已下载或另存的文件。 |
 
-[检索器](code_analyzer/core/recall.py)按匹配词在候选要求中的出现频率降权，同分时优先选择较新的轮次。不会检索模型回答和工具输出。当前会话仍会在最近对话中使用它们。该过程不发起额外模型请求，字符预算只约束历史文本，不能保证符合所有模型的 token 限额。
+[检索器](code_analyzer/core/recall.py)优先处理明确轮次和标识符，降低常用词权重，并匹配中英文编程概念。它只索引用户的简短要求，最近对话仍可包含模型回答和工具结果。字符预算不能保证符合所有模型的 token 限额。
+
+[向量索引](code_analyzer/core/semantic.py)使用可选的 [BGE 小型中文模型](https://huggingface.co/BAAI/bge-small-zh-v1.5) 和 [量化 ONNX 权重](https://huggingface.co/Xenova/bge-small-zh-v1.5)。显式安装时锁定版本、大小和 SHA-256。查询和最近 128 条去重候选在本机编码，取归一化的首标记向量计算余弦相似度。纯语义候选须有足够的相似度或与第二名拉开差距。关键词仍覆盖更早的候选。每个会话仅缓存至多 256 对文本摘要与向量，不落盘。切换文件或清空记忆会清除缓存。
+
+[冲突处理](code_analyzer/core/resolution.py)先于检索和窗口截取。明确变更或指定撤销会排除旧轮次，同时排除相应的工具调用、结果和回答。没有指定优先级的互斥规则会被暂时搁置，用户可以在带入记录中处理冲突。本次输入始终保留。超时、重试、精度、空输入、并列取值、排序和明确赋值按主体与字段比较，时间单位先换算。语义相似本身不能触发撤销。复杂条件与跨句指代可能需要手动停用。固定要求不接受互相矛盾的条目，替换失败会保留原值。
 
 网页以文件名和原始字节生成指纹。命令行以工作区的规范路径生成指纹。指纹用来防止误导入，无法证明文件可信。导入前校验 16 KiB 上限、字段集合、条数、单条长度、重复条目和常见敏感字段。导入失败保留当前状态。低层 `to_json()` 可包含完整源码及工具结果，只用于受信任的进程内传递。网页及命令行的导入功能仅接受固定要求格式。
 
 ### 离线复现
 
-运行 `python -m pytest -q tests/test_context_window.py tests/test_review_notes.py tests/test_memory_cli.py tests/test_pipeline_sessions.py tests/test_workbench_view.py`。测试覆盖 24 轮无关对话后的找回、工具批次截断、不同文件与角色、拒绝无效文件、重启恢复以及网页控件。
+运行 `python -m pytest -q tests/test_context_window.py tests/test_semantic_recall.py tests/test_requirement_resolution.py tests/test_review_notes.py tests/test_memory_cli.py tests/test_pipeline_sessions.py tests/test_workbench_view.py`。测试覆盖 24 轮无关对话后的找回、语义排序与降级、冲突隔离、明确撤销、工具批次截断、不同文件与角色、拒绝无效文件、重启恢复以及网页控件。
 
 ## 运行与失败
 

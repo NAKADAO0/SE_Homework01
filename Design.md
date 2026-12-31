@@ -4,17 +4,20 @@
 
 ```mermaid
 sequenceDiagram
-    participant UI as CLI、Web 或 API
-    participant Agent as CodeReviewerAgent
+    autonumber
+    participant In as 审查入口
+    participant Run as 审查 Agent
     participant Policy as StaticPolicy
     participant Tool as inspect_python
-    UI->>Agent: 检查单份源码快照
-    Agent->>Policy: 请求下一步
-    Policy-->>Agent: 调用唯一的只读工具
-    Agent->>Tool: 解析当前文本
-    Tool-->>Agent: 语法、函数、类与问题
-    Agent->>Policy: 交还本次工具结果
-    Policy-->>UI: 校验并去重后输出报告
+    In->>Run: 传入请求，绑定只读源码快照
+    Run->>Policy: 第一轮，提交审查任务
+    Policy-->>Run: 请求检查当前快照
+    Run->>Tool: 校验参数后调用工具
+    Tool-->>Run: 语法、函数、类和风险行
+    Run->>Policy: 第二轮，带入工具结果
+    Policy-->>Run: 校验结果、去重并生成摘要
+    Run-->>In: 返回摘要与执行状态
+    In->>In: 核对结果并组装报告
 ```
 
 [静态策略](code_analyzer/query/static_review.py) 复用运行循环，最多两轮。它只注册捕获本次文本的 `inspect_python`，没有路径参数。工具结果按结构校验，工具失败无法生成“无问题”的报告。语法检查使用解析和编译，不执行源码。静态规则对普通序列和内置函数做有限推断，无法判断自定义对象、被重定义的内置函数或所有跨函数副作用。
@@ -41,6 +44,47 @@ flowchart TD
 ```
 
 `CodePipeline` 按任务选择审查、解释、生成测试或重构角色。语法错误会在分派前直接返回。工作台直接调用流水线，FastAPI 是独立入口。命令行的交互和在线文件审查通过 `CodeMateAgent` 复用同一个运行循环，批量审查只提供目标文件的临时副本。
+
+### 在线命令行如何确认读完了文件
+
+以 `python cli.py review samples/simple_demo.py --json` 为例，下图展开一次带有分段读取的批量审查。需要有效的模型配置。模型提出读取请求，工具注册表在本机执行请求，运行循环通过会话记忆把结果送回下一轮。模型可以同时请求多个工具，整批参数通过校验后才开始执行。
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as 终端
+    participant CLI as 批量入口
+    participant A as CodeMateAgent
+    participant M as 会话记忆
+    participant L as 在线模型
+    participant E as 读取工具
+    C->>CLI: review 文件名
+    CLI->>E: 绑定本次文件的路径和字节
+    CLI->>A: 提交文件名与审查要求
+    A->>M: 记录本次问题
+    loop 模型请求读取且未达到轮次上限
+        A->>M: 取当前上下文
+        M-->>A: 历史消息和工具反馈
+        A->>L: 发送消息与可用工具
+        L-->>A: 请求 read_file 和行范围
+        A->>E: 校验后读取对应行
+        E-->>A: 返回带行号的文本并记录范围
+        A->>M: 按调用 ID 保存反馈
+    end
+    M-->>A: 下一轮上下文包含工具反馈
+    A->>L: 请求审查结论
+    L-->>A: 返回不再调用工具的回答
+    A-->>CLI: 正文和运行状态
+    CLI->>E: 核对读取覆盖率
+    E-->>CLI: 总行数、覆盖行数和读取区间
+    alt 已读全文且正文非空
+        CLI-->>C: success
+    else 覆盖不完整或正文为空
+        CLI-->>C: incomplete_review
+    end
+```
+
+图中展示的是模型正常返回的路径。若参数校验失败、模型调用报错或轮次耗尽，入口保留相应失败状态。对一份 15 行的文件，先读取 1 到 10 行，再读取 8 到 12 行，实际只覆盖 12 行。此时即使模型已经给出审查意见，也不能报告成功。补读 13 到 15 行后，完整性检查才能通过。可用[读取覆盖测试](tests/test_source_evidence.py)离线验证。
 
 ### 批量审查与证据
 

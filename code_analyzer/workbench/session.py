@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.config import Config
+from ..core.notes import ReviewNotes
 from ..query.pipeline import CodePipeline
 from ..query.static_review import MAX_SOURCE_BYTES, review_bytes
 from ..schemas.code_types import CodeSmellItem
@@ -27,6 +28,7 @@ def initialize(state: State) -> None:
         "analysis_result": None, "refactored_code": None, "preview_base": None,
         "error": None, "chat_messages": [], "pending_task": None, "editing": False,
         "document_epoch": 0, "last_task": None, "thought_steps": [],
+        "review_notes": ReviewNotes(), "notes_epoch": 0, "memory_usage": None, "recall_enabled": True,
     }.items():
         state.setdefault(key, default)
 
@@ -36,14 +38,20 @@ def _invalidate(state: State) -> None:
                  error=None, refactored_code=None, preview_base=None, thought_steps=[], last_task=None)
 
 
-def _replace(state: State, text: str, *, clear_history: bool = True) -> None:
+def _replace(state: State, text: str) -> None:
     _invalidate(state)
     state.update(active_code=text, editing=False, pending_task=None,
                  document_epoch=state.get("document_epoch", 0) + 1)
-    if clear_history:
-        state["chat_messages"] = []
-        if state.get("pipeline") is not None:
-            state["pipeline"].reset()
+    clear_memory(state)
+
+
+def clear_memory(state: State) -> None:
+    state["chat_messages"] = []
+    state["memory_usage"] = None
+    state["review_notes"].clear()
+    state["notes_epoch"] += 1
+    if state.get("pipeline") is not None:
+        state["pipeline"].reset()
 
 
 def load_document(state: State, name: str, raw: bytes) -> None:
@@ -94,7 +102,8 @@ def _run_online(state: State, task: str, prompt: str) -> dict:
     if not config.has_valid_api_key():
         raise ValueError("请先配置在线模型，或选择本地静态审查。")
     if state.get("pipeline") is None:
-        state["pipeline"] = CodePipeline(config)
+        state["pipeline"] = CodePipeline(config, notes=state["review_notes"])
+    state["pipeline"].recall_enabled = state["recall_enabled"]
 
     def capture(event, payload):
         # Exclude raw arguments, model prompts and tool output from event exports.
@@ -126,6 +135,7 @@ def process_pending(state: State) -> None:
             state["thought_steps"] = result["events"]
         else:
             result = _run_online(state, task, prompt)
+            state["memory_usage"] = state["pipeline"].last_context
             state["chat_messages"].append({"task": task, "request": prompt, "answer": result["summary"]})
     except (OSError, ValueError, ImportError) as error:
         state["error"] = str(error)

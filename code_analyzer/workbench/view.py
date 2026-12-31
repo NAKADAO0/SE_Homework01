@@ -9,8 +9,9 @@ import streamlit as st
 from ..core.config import Config
 from ..query.pipeline import CodePipeline
 from .intent import extract_pasted_code, parse_user_intent_and_prompt
+from .memory_view import memory_controls
 from .presentation import LEVELS, code_html, file_label, header, issue_html, trace_html
-from .session import (EXAMPLES, SAMPLES, active_bytes, apply_preview, clear_document,
+from .session import (EXAMPLES, SAMPLES, active_bytes, apply_preview, clear_document, clear_memory,
                       initialize, load_document, process_pending, set_editor_text)
 from .style import CSS
 
@@ -74,8 +75,8 @@ def _settings(state):
                 config.model_name = model.strip()
                 config.api_key = key.strip() or config.api_key
                 config.allow_execution = execute
-                state.pipeline = CodePipeline(config=config)
-                state.chat_messages = []
+                clear_memory(state)
+                state.pipeline = CodePipeline(config=config, notes=state.review_notes)
                 state.error = None
                 st.rerun()
     return config.has_valid_api_key()
@@ -88,6 +89,7 @@ def _controls(state):
         online = mode == ONLINE
         st.space("stretch")
         _sources(state)
+        memory_controls(state)
         if online:
             ready = _settings(state)
         if not state.editing and st.button("编辑代码", icon=":material/edit:", key="edit"):
@@ -171,10 +173,6 @@ def _source_panel(state):
             for message in state.chat_messages:
                 st.caption(message["request"] or message["task"])
                 st.markdown(message["answer"])
-            if st.button("清除会话记忆", key="reset_memory"):
-                state.pipeline.reset()
-                state.chat_messages = []
-                st.rerun()
 
 
 def _preview(state):

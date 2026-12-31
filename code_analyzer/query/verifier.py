@@ -51,19 +51,13 @@ class Verifier:
 
     @classmethod
     def dedup_and_sort(cls, items: List[CodeSmellItem]) -> List[CodeSmellItem]:
-        """按行号和分类去重，并依风险严重度升序排序"""
-        seen = set()
-        deduped: List[CodeSmellItem] = []
-
+        """每个位置和分类保留最严重的一条及其依据。同级保留先出现的记录。"""
+        strongest = {}
         for item in items:
             key = (item.line, item.category)
-            if key not in seen:
-                seen.add(key)
-                deduped.append(item)
-
-        # 排序：先按严重度，再按行号
-        deduped.sort(key=lambda x: (
-            cls.SEVERITY_ORDER.get(x.severity, 99),
-            x.line if x.line is not None else 99999
+            saved = strongest.get(key)
+            if saved is None or cls.SEVERITY_ORDER[item.severity] < cls.SEVERITY_ORDER[saved.severity]:
+                strongest[key] = item
+        return sorted(strongest.values(), key=lambda issue: (
+            cls.SEVERITY_ORDER[issue.severity], issue.line if issue.line is not None else 99999
         ))
-        return deduped

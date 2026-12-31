@@ -11,6 +11,7 @@ from ..core.config import Config
 from ..core.chat import LLMResponse
 from ..report_io import check_report_path, export_report
 from .pipeline import CodePipeline
+from .rule_engine import RuleEngine
 
 
 CASES = {"public_sample": [-1, 3, -2, 5, 3, -5, 2, 2], "all_negative": [-8, -3, -5]}
@@ -137,6 +138,8 @@ def review_candidate(path):
     policy = OfflineReviewPolicy(checked_function(source))
     config = Config(workspace_dir=str(path.parent), allow_execution=True, read_environment=False)
     pipeline = CodePipeline(config=config, llm=policy)
+    # CSES 1643 guarantees n >= 1 only for the input to this entry point.
+    pipeline.rule_engine = RuleEngine(nonempty_parameters=frozenset({(policy.function.lineno, "values")}))
     events = []
     result = pipeline.run_pipeline(source, task_type="review", source_kind="code",
                                    on_step=lambda event, data: events.append((event, data)))

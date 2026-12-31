@@ -120,7 +120,7 @@ class AgentRuntime:
                 answer = self._redact(content) or "（分析完毕，无补充说明）"
                 self.memory.add_assistant_message(answer)
                 self.last_run_status = "success"
-                emit("finish", {"content": answer, "iterations": iteration})
+                emit("finish", {"content": answer, "iterations": iteration, "empty": not content.strip()})
                 return answer
 
             self.memory.add_assistant_message(self._redact(content), calls)

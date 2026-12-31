@@ -51,12 +51,16 @@ class ContextUsage:
     suspended_pins: tuple[int, ...] = ()
     conflicts: tuple[tuple[int, int], ...] = ()
     semantic_status: str = "idle"
+    partial: tuple[int, ...] = ()
 
     def notices(self) -> list[str]:
-        lines = [f"{reference(a)} 与 {reference(b)} 冲突，已暂停引用。"
+        lines = [f"{reference(a)} 中的取值冲突，已暂停引用。" if a == b else
+                 f"{reference(a)} 与 {reference(b)} 冲突，已暂停引用。"
                  for a, b in self.conflicts]
         if self.withdrawn:
             lines.append("已停用 " + "、".join(map(reference, self.withdrawn)))
+        if self.partial:
+            lines.append("仅保留仍生效的部分：" + "、".join(map(reference, self.partial)))
         if self.suspended_pins:
             lines.append("未采用 " + "、".join(reference(-i) for i in self.suspended_pins))
         if self.semantic_status != "idle":
@@ -147,6 +151,9 @@ def retrieve(query: str, candidates: list[RecallHit], excluded: tuple[str, ...] 
             continue
         seen.add(key)
         overlap = wanted & _terms(hit.text)
+        # Generic nouns such as 数据 also occur in 数据库. Prefer explicit task concepts.
+        if wanted_concepts and not overview:
+            overlap.difference_update({"数据", "内容", "结果", "要求"})
         if overview and _CONSTRAINT.search(hit.text):
             overlap.add("requirement")
         items.append((hit, overlap))

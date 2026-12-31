@@ -42,6 +42,12 @@ flowchart TD
 
 `CodePipeline` 按任务选择审查、解释、生成测试或重构角色。语法错误会在分派前直接返回。工作台直接调用流水线，FastAPI 是独立入口。命令行的交互和在线文件审查通过 `CodeMateAgent` 复用同一个运行循环，批量审查只提供目标文件的临时副本。
 
+### 批量审查与证据
+
+[读取工具](codemate/evidence.py)固定本次输入的原始字节摘要，按 UTF-8 解码并保留一份只读行列表。每次成功返回的闭区间在位图中标记，重复调用和区间重叠只算一次。未知工具、错误路径、空区间和内联静态检查不会增加覆盖行数。模型运行正常结束后，[批量入口](codemate/review.py)还会检查覆盖与正文，未通过时不采用模型的结论。网页和 API 已把整份代码放入提示，采用各自的报告校验。
+
+[条件推断](code_analyzer/query/guards.py)记录当前路径排除的值，例如 `n != 1` 可以保护 `1 / (n - 1)`。分支汇合仅保留各可达路径共有的条件。写入、未知调用和跨作用域访问需要重新判断。静态规则不执行输入代码。
+
 ## 核心契约
 
 | 组件 | 职责 | 可验证的约束 |
@@ -53,7 +59,7 @@ flowchart TD
 | [ChatPolicy](code_analyzer/core/chat.py) | 统一在线与确定性策略的返回值 | 在线通过 LangChain 绑定工具。离线课堂演示不加载模型 SDK |
 | [Verifier](code_analyzer/query/verifier.py) | 依据源码核查结构化问题 | 越界行号和布尔行号不会归入问题列表。格式错误产生警告 |
 
-模型审查回答包含 `summary` 和 `issues`。每条问题按 [CodeSmellItem](code_analyzer/schemas/code_types.py) 校验。问题片段从源码提取，相同行号和分类合并，优先展示严重程度高的问题。规则仅提供静态线索，仍需结合输入与业务约束判断。
+模型审查回答包含 `summary` 和 `issues`。每条问题按 [CodeSmellItem](code_analyzer/schemas/code_types.py) 校验。问题片段从源码提取，相同行号和分类的记录保留最高风险及其建议，风险相同时采用较早的记录。合并列表按风险等级和行号排序。规则仅提供静态线索，仍需结合输入与业务约束判断。
 
 ## 会话记忆
 
@@ -69,13 +75,13 @@ flowchart TD
 
 [向量索引](code_analyzer/core/semantic.py)使用可选的 [BGE 小型中文模型](https://huggingface.co/BAAI/bge-small-zh-v1.5) 和 [量化 ONNX 权重](https://huggingface.co/Xenova/bge-small-zh-v1.5)。显式安装时锁定版本、大小和 SHA-256。查询和最近 128 条去重候选在本机编码，取归一化的首标记向量计算余弦相似度。纯语义候选须有足够的相似度或与第二名拉开差距。关键词仍覆盖更早的候选。每个会话仅缓存至多 256 对文本摘要与向量，不落盘。切换文件或清空记忆会清除缓存。
 
-[冲突处理](code_analyzer/core/resolution.py)先于检索和窗口截取。明确变更或指定撤销会排除旧轮次，同时排除相应的工具调用、结果和回答。没有指定优先级的互斥规则会被暂时搁置，用户可以在带入记录中处理冲突。本次输入始终保留。超时、重试、精度、空输入、并列取值、排序和明确赋值按主体与字段比较，时间单位先换算。语义相似本身不能触发撤销。复杂条件与跨句指代可能需要手动停用。固定要求不接受互相矛盾的条目，替换失败会保留原值。
+[冲突处理](code_analyzer/core/resolution.py)先于检索和窗口截取。[分句器](code_analyzer/core/clauses.py)识别显式标点、常见连接词、中文数量和“把、将”等指令。更正只影响同一主体的相关字段，部分生效的历史轮次仅传递剩余要求，同时排除旧的工具调用、结果和回答。指定撤销仍作用于整轮。原始历史和用户导出的固定要求不随这一筛选改写。没有指定优先级的互斥规则会被暂时搁置，用户可以在带入记录中处理冲突。本次输入始终保留。超时、重试、精度、空输入、并列取值、排序和明确赋值按主体与字段比较，时间单位先换算。语义相似本身不能触发撤销。复杂条件与跨句指代可能需要手动停用。固定要求不接受互相矛盾的条目，替换失败会保留原值。
 
 网页以文件名和原始字节生成指纹。命令行以工作区的规范路径生成指纹。指纹用来防止误导入，无法证明文件可信。导入前校验 16 KiB 上限、字段集合、条数、单条长度、重复条目和常见敏感字段。导入失败保留当前状态。低层 `to_json()` 可包含完整源码及工具结果，只用于受信任的进程内传递。网页及命令行的导入功能仅接受固定要求格式。
 
 ### 离线复现
 
-运行 `python -m pytest -q tests/test_context_window.py tests/test_semantic_recall.py tests/test_requirement_resolution.py tests/test_review_notes.py tests/test_memory_cli.py tests/test_pipeline_sessions.py tests/test_workbench_view.py`。测试覆盖 24 轮无关对话后的找回、语义排序与降级、冲突隔离、明确撤销、工具批次截断、不同文件与角色、拒绝无效文件、重启恢复以及网页控件。
+运行 `python -m pytest -q tests/test_context_window.py tests/test_semantic_recall.py tests/test_requirement_resolution.py tests/test_compound_requirements.py tests/test_review_notes.py tests/test_memory_cli.py tests/test_pipeline_sessions.py tests/test_workbench_view.py`。测试覆盖 24 轮无关对话后的找回、语义排序与降级、冲突隔离、明确撤销、工具批次截断、不同文件与角色、拒绝无效文件、重启恢复以及网页控件。
 
 ## 运行与失败
 

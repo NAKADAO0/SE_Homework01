@@ -5,6 +5,7 @@ import json
 from typing import Any
 
 from .notes import ReviewNotes
+from .semantic import SemanticIndex
 from .recall import ContextUsage, RecallHit, requirement, retrieve
 
 Message = dict[str, Any]
@@ -97,6 +98,7 @@ class ConversationMemory:
         self._focus: dict[int, str] = {}
         self.notes = ReviewNotes()
         self.recall_enabled = True
+        self.semantic = SemanticIndex()
         self.last_context = ContextUsage()
 
     def set_system_prompt(self, prompt: str) -> None:
@@ -121,6 +123,7 @@ class ConversationMemory:
         self.history.clear()
         self._focus.clear()
         self.notes.clear()
+        self.semantic.clear()
         self.last_context = ContextUsage()
 
     def _question(self, index: int) -> str:
@@ -174,7 +177,7 @@ class ConversationMemory:
                           if self.history[starts[turn] - 1]["role"] == "assistant"
                           and not self.history[starts[turn] - 1].get("tool_calls")]
             recent = tuple(self._question(i) for i in starts[cutoff:-1])
-            recalled = retrieve(query, candidates, recent + pins)
+            recalled = retrieve(query, candidates, recent + pins, semantic=self.semantic)
         if recalled or pins:
             references = [f"固定要求 {json.dumps(text, ensure_ascii=False)}" for text in pins]
             references.extend(f"第 {hit.turn} 轮要求 {json.dumps(hit.text, ensure_ascii=False)}"
@@ -204,6 +207,7 @@ class ConversationMemory:
         if not set(focus) <= usable or not all(isinstance(s, str) for s in focus.values()):
             raise ValueError("无效的会话关注点")
         self.notes.clear()
+        self.semantic.clear()
         self.system_prompt, self.history = prompt, history
         self._focus = {int(i): text for i, text in focus.items()}
         self.last_context = ContextUsage()

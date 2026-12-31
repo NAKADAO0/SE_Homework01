@@ -72,3 +72,13 @@ def test_report_cannot_replace_source(tmp_path):
     path.write_text(BAD, encoding="utf-8")
     assert main([str(path), "--report", str(path)]) == 2
     assert path.read_text(encoding="utf-8") == BAD
+
+
+def test_nonempty_input_contract_is_scoped_to_the_checked_function(tmp_path):
+    from code_analyzer.query.rule_engine import RuleEngine
+
+    source = "def other(values):\n    return values[0]\n" + GOOD
+    path = tmp_path / "scoped.py"
+    path.write_text(source, encoding="utf-8")
+    assert [i["line"] for i in review_candidate(path)["issues"]] == [2]
+    assert [i.line for i in RuleEngine().analyze_source(source)["issues"]] == [2, 4]

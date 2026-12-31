@@ -9,8 +9,14 @@ from ..schemas.code_types import CodeSmellItem, RiskSeverity
 from .guards import Fact, guard, key, named_call, nonempty_literal, number, risky
 
 
+# Source-specific entry facts, keyed by function definition line and parameter name.
+NonemptyParameters = frozenset[tuple[int, str]]
+
+
 class ASTAnalysisVisitor(ast.NodeVisitor):
-    def __init__(self, code_lines: Optional[List[str]] = None):
+    def __init__(self, code_lines: Optional[List[str]] = None, *,
+                 nonempty_parameters: NonemptyParameters = frozenset()):
+        self.nonempty_parameters = nonempty_parameters
         self.code_lines: List[str] = code_lines or []
         self.functions: List[str] = []
         self.classes: List[str] = []
@@ -163,7 +169,11 @@ class ASTAnalysisVisitor(ast.NodeVisitor):
                 ))
 
         before = self._safe_divisors
-        self._safe_divisors = set()
+        self._safe_divisors = {
+            ("length", arg.arg, 0)
+            for arg in node.args.posonlyargs + node.args.args + node.args.kwonlyargs
+            if (node.lineno, arg.arg) in self.nonempty_parameters
+        }
         for stmt in node.body:
             self.visit(stmt)
         self._safe_divisors = before
@@ -293,6 +303,9 @@ class ASTAnalysisVisitor(ast.NodeVisitor):
 class RuleEngine:
     """静态规则分析引擎"""
 
+    def __init__(self, *, nonempty_parameters: NonemptyParameters = frozenset()):
+        self.nonempty_parameters = nonempty_parameters
+
     def analyze_source(self, code: str) -> Dict[str, Any]:
         """对代码进行 Phase 1 快速规则解析"""
         if not code or not code.strip():
@@ -326,7 +339,7 @@ class RuleEngine:
                 )],
             }
 
-        visitor = ASTAnalysisVisitor(code_lines=code_lines)
+        visitor = ASTAnalysisVisitor(code_lines=code_lines, nonempty_parameters=self.nonempty_parameters)
         visitor.visit(tree)
 
         return {

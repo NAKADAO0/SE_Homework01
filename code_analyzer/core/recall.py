@@ -151,6 +151,9 @@ def retrieve(query: str, candidates: list[RecallHit], excluded: tuple[str, ...] 
             continue
         seen.add(key)
         overlap = wanted & _terms(hit.text)
+        # Generic nouns such as 数据 also occur in 数据库. Prefer explicit task concepts.
+        if wanted_concepts and not overview:
+            overlap.difference_update({"数据", "内容", "结果", "要求"})
         if overview and _CONSTRAINT.search(hit.text):
             overlap.add("requirement")
         items.append((hit, overlap))

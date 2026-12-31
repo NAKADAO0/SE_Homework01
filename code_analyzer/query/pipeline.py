@@ -1,6 +1,7 @@
 """Parse a source snapshot, dispatch one role and validate its answer."""
 
 from copy import deepcopy
+from functools import cached_property
 from typing import Any
 
 from ..agents import (BaseCodeAgent, CodeExplainerAgent, CodeRefactorAgent,
@@ -28,11 +29,21 @@ class CodePipeline:
     """One conversation per active role within a CLI or Web session."""
 
     def __init__(self, config: Config | None = None, *, llm: ChatPolicy | None = None):
-        self.config = config or Config.from_env()
-        self.llm = llm if llm is not None else live_client(self.config)
+        if config is not None:
+            self.config = config
+        if llm is not None:
+            self.llm = llm
         self.rule_engine = RuleEngine()
         self.verifier = Verifier()
         self._agents: dict[str, BaseCodeAgent] = {}
+
+    @cached_property
+    def config(self) -> Config:
+        return Config.from_env()
+
+    @cached_property
+    def llm(self) -> ChatPolicy:
+        return live_client(self.config)
 
     def _agent(self, task: str) -> BaseCodeAgent:
         if task not in self._agents:

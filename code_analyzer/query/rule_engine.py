@@ -1,11 +1,31 @@
 """
 静态规则引擎 (RuleEngine)：通过 AST 遍历与特征扫描进行零 LLM 的 Phase 1 快速代码分析。
-全面覆盖：除零崩溃、资源未释放、空序列越界、异常静默吞噬、可变默认参数与架构风险隐患。
+检查常见的除零、资源释放、空序列、异常处理和可变默认参数问题。
 """
 
 import ast
 from typing import Dict, Any, List, Optional
 from ..schemas.code_types import CodeSmellItem, RiskSeverity
+
+
+def _nonempty_literal(node: ast.expr) -> bool:
+    """At least one element must survive unpacking, without evaluating any expression."""
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        return any(not isinstance(element, ast.Starred) for element in node.elts)
+    if isinstance(node, ast.Dict):
+        return any(key is not None for key in node.keys)
+    return isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)) and bool(node.value)
+
+
+def _literal_zero(node: ast.expr) -> bool:
+    while isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        node = node.operand
+    return (isinstance(node, ast.Constant)
+            and isinstance(node.value, (int, float, complex)) and node.value == 0)
+
+
+def _named_call(node, name):
+    return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == name
 
 
 class ASTAnalysisVisitor(ast.NodeVisitor):
@@ -15,16 +35,21 @@ class ASTAnalysisVisitor(ast.NodeVisitor):
         self.classes: List[str] = []
         self.smells: List[CodeSmellItem] = []
         self.has_zero_division_risk = False
-        self._with_open_lines = set()
+        self._managed_files = set()
         self._safe_divisors = set()
 
     @staticmethod
     def _key(node):
+        if _named_call(node, "len") and len(node.args) == 1 and isinstance(node.args[0], ast.Name):
+            return ("length", node.args[0].id)
         return ast.dump(node, include_attributes=False)
 
     def _guard(self, test):
         """Return divisor keys known nonzero on true/false branches of simple tests."""
         if isinstance(test, ast.Name):
+            # For a normal sequence, truthiness also checks its length.
+            return {self._key(test), ("length", test.id)}, set()
+        if _named_call(test, "len"):
             return {self._key(test)}, set()
         if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
             yes, no = self._guard(test.operand)
@@ -47,8 +72,6 @@ class ASTAnalysisVisitor(ast.NodeVisitor):
             # Assignment/calls may invalidate previous checks. Deliberately conservative.
             invalidates_after = isinstance(statement, (ast.Assign, ast.AugAssign, ast.AnnAssign))
             if isinstance(statement, (ast.Delete, ast.For, ast.While, ast.Try)):
-                self._safe_divisors.clear()
-            if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call):
                 self._safe_divisors.clear()
             self.visit(statement)
             if invalidates_after:
@@ -80,12 +103,10 @@ class ASTAnalysisVisitor(ast.NodeVisitor):
         return None
 
     def visit_With(self, node: ast.With):
-        # 记录 with 语句中被安全管理的 open 调用行号
+        # A second open on the same line can be outside the context manager.
         for item in node.items:
-            if isinstance(item.context_expr, ast.Call):
-                func = item.context_expr.func
-                if isinstance(func, ast.Name) and func.id == "open":
-                    self._with_open_lines.add(getattr(item.context_expr, "lineno", node.lineno))
+            if _named_call(item.context_expr, "open"):
+                self._managed_files.add(item.context_expr)
             self.visit(item.context_expr)
         self._visit_block(node.body)
 
@@ -99,7 +120,7 @@ class ASTAnalysisVisitor(ast.NodeVisitor):
         if node.returns:
             self.visit(node.returns)
         self.functions.append(node.name)
-        num_args = len(node.args.args)
+        num_args = len(node.args.posonlyargs) + len(node.args.args) + len(node.args.kwonlyargs)
         if num_args > 6:
             self.smells.append(CodeSmellItem(
                 line=node.lineno,
@@ -111,15 +132,15 @@ class ASTAnalysisVisitor(ast.NodeVisitor):
             ))
 
         # 检查可变默认形参 (Mutable Default Argument)
-        for default in node.args.defaults:
+        for default in node.args.defaults + node.args.kw_defaults:
             if isinstance(default, (ast.List, ast.Dict, ast.Set)):
                 self.smells.append(CodeSmellItem(
                     line=default.lineno if hasattr(default, "lineno") else node.lineno,
                     category="⚙️ 可变默认参数陷阱 (Mutable Default)",
                     severity=RiskSeverity.MEDIUM,
-                    description=f"函数 '{node.name}' 使用了可变容器作为默认参数值，跨调用时将产生全局副作用和数据污染。",
+                    description=f"函数 '{node.name}' 使用了可变容器作为默认参数值，多次调用可能共用同一个容器。",
                     suggestion="建议将默认值设为 None，并在函数体内做动态判断赋值。",
-                    snippet=self._get_snippet(node.lineno),
+                    snippet=self._get_snippet(default.lineno),
                 ))
 
         before = self._safe_divisors
@@ -139,8 +160,8 @@ class ASTAnalysisVisitor(ast.NodeVisitor):
                 line=node.lineno,
                 category="裸 except 异常吞噬 (Bare Except)",
                 severity=RiskSeverity.HIGH,
-                description="发现不带任何异常类型的裸 except: 语句，它会无差别吞噬键盘中断(KeyboardInterrupt)与致命系统退出。",
-                suggestion="指定具体异常类型，如 except ValueError: 或捕获后记录日志。",
+                description="裸 except 也会捕获 KeyboardInterrupt 和 SystemExit，可能阻止程序正常退出。",
+                suggestion="只捕获当前操作能处理的异常，并保留错误信息。",
                 snippet=self._get_snippet(node.lineno),
             ))
         elif isinstance(node.type, ast.Name) and node.type.id in ("Exception", "BaseException"):
@@ -157,9 +178,10 @@ class ASTAnalysisVisitor(ast.NodeVisitor):
 
     def visit_BinOp(self, node: ast.BinOp):
         # The numerator is evaluated before the denominator and may mutate it.
-        if any(isinstance(n, ast.Call) for n in ast.walk(node.left)):
-            self._safe_divisors.clear()
-        if isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod)):
+        self.visit(node.left)
+        formatting = (isinstance(node.op, ast.Mod) and isinstance(node.left, ast.Constant)
+                      and isinstance(node.left.value, (str, bytes)))
+        if not formatting and isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod)):
             self.has_zero_division_risk = True
             # 检测分母是否为动态变量或 len(...) 计算
             denom = node.right
@@ -173,10 +195,10 @@ class ASTAnalysisVisitor(ast.NodeVisitor):
                 is_risky_denom = True
                 denom_desc = f"变量 '{denom.id}'"
 
-            if isinstance(denom, ast.Constant) and isinstance(denom.value, (int, float)) and denom.value == 0:
+            if _literal_zero(denom):
                 is_risky_denom = True
                 denom_desc = "常量 0"
-            if self._key(denom) in self._safe_divisors:
+            if is_risky_denom and self._key(denom) in self._safe_divisors:
                 is_risky_denom = False
 
             if is_risky_denom:
@@ -184,26 +206,29 @@ class ASTAnalysisVisitor(ast.NodeVisitor):
                     line=node.lineno,
                     category="➗ 除零致命风险 (ZeroDivisionError)",
                     severity=RiskSeverity.CRITICAL,
-                    description=f"检测到除法/取模使用 {denom_desc}；静态规则未识别到有效前置防御，请结合输入约束确认除零风险。",
-                    suggestion="执行除法前必须做边界校验，例如 `if not items: return 0.0` 或判断除数大于0。",
+                    description=f"除法或取模使用{denom_desc}，当前路径没有识别到非零检查。",
+                    suggestion=("先检查序列是否为空，再计算结果。为无数据的情况约定返回值。"
+                                if _named_call(denom, "len") else "计算前检查除数。若为零，返回约定结果或给出明确错误。"),
                     snippet=self._get_snippet(node.lineno),
                 ))
-        self.generic_visit(node)
+        self.visit(node.right)
+
+    def visit_NamedExpr(self, node: ast.NamedExpr):
+        self.visit(node.value)
+        self._safe_divisors.clear()
 
     def visit_Call(self, node: ast.Call):
-        # Calls earlier in tuple/list/RHS evaluation can change a checked divisor.
-        # len() is the only builtin modeled as a pure guard expression here.
-        if not (isinstance(node.func, ast.Name) and node.func.id == "len"):
-            self._safe_divisors.clear()
+        # Process arguments in order before applying any effects of the call itself.
+        self.generic_visit(node)
         # 1. 检测裸 open(...) 句柄未安全关闭
         if isinstance(node.func, ast.Name) and node.func.id == "open":
-            if node.lineno not in self._with_open_lines:
+            if node not in self._managed_files:
                 self.smells.append(CodeSmellItem(
                     line=node.lineno,
                     category="📂 资源句柄未安全释放 (Resource Leak)",
                     severity=RiskSeverity.HIGH,
-                    description="使用裸 open() 打开文件未置于 with 上下文管理器中，发生异常或并发运行时将导致操作系统文件句柄持续泄露。",
-                    suggestion="请使用 `with open(...) as f:` 语法糖进行自动资源生命周期管理。",
+                    description="这次 open 调用没有直接交给 with 管理。若中途抛出异常，请确认所有路径都会关闭文件。",
+                    suggestion="用 with open(...) as f 打开文件，退出代码块时自动关闭。",
                     snippet=self._get_snippet(node.lineno),
                 ))
 
@@ -211,17 +236,24 @@ class ASTAnalysisVisitor(ast.NodeVisitor):
         elif isinstance(node.func, ast.Name) and node.func.id in ("max", "min"):
             # 如果只有一个参数且未提供 default 关键字参数
             has_default = any(kw.arg == "default" for kw in node.keywords)
-            if len(node.args) == 1 and not has_default:
+            one_arg = len(node.args) == 1
+            guarded = (one_arg and isinstance(node.args[0], ast.Name)
+                       and ("length", node.args[0].id) in self._safe_divisors)
+            if one_arg and not has_default and not guarded and not _nonempty_literal(node.args[0]):
                 self.smells.append(CodeSmellItem(
                     line=node.lineno,
                     category="🔍 空序列崩溃风险 (Empty Sequence Error)",
                     severity=RiskSeverity.CRITICAL,
-                    description=f"对集合/列表调用 `{node.func.id}()` 且未提供 default 防御参数，若传入空序列将直接抛出 ValueError 运行时崩溃。",
-                    suggestion=f"增加判空防御或传入 `default=None`，例如 `if not seq: return None`。",
+                    description=f"若传入空序列，{node.func.id}() 在没有默认值时会抛出 ValueError。",
+                    suggestion="先检查序列是否为空，或通过 default 指定适合业务的返回值。",
                     snippet=self._get_snippet(node.lineno),
                 ))
 
-        self.generic_visit(node)
+        # Model only standard len and simple sum calls as reads of an ordinary sequence.
+        reads_sequence = (_named_call(node, "sum") and len(node.args) == 1
+                          and isinstance(node.args[0], ast.Name) and not node.keywords)
+        if not (_named_call(node, "len") or reads_sequence):
+            self._safe_divisors.clear()
 
 
 class RuleEngine:
@@ -242,6 +274,8 @@ class RuleEngine:
 
         try:
             tree = ast.parse(code)
+            # Parsing alone accepts e.g. a module-level return. Compile, never execute.
+            compile(tree, "<review>", "exec", dont_inherit=True)
         except SyntaxError as e:
             return {
                 "syntax_valid": False,

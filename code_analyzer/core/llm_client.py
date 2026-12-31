@@ -76,13 +76,15 @@ class LLMClient:
         # 执行 LangChain 推理调用
         ai_msg = runnable.invoke(lc_messages)
 
+        if getattr(ai_msg, "invalid_tool_calls", None):
+            raise ValueError("模型返回了无法解析的工具调用")
         content = str(ai_msg.content or "")
         standardized_tool_calls: List[Dict[str, Any]] = []
 
         # 提取 LangChain 格式的 tool_calls
         raw_tool_calls = getattr(ai_msg, "tool_calls", None) or []
-        for tc in raw_tool_calls:
-            call_id = tc.get("id") or f"call_{tc.get('name', 'tool')}"
+        for index, tc in enumerate(raw_tool_calls, start=1):
+            call_id = tc.get("id") or f"call_{index}"
             fn_name = tc.get("name", "")
             fn_args = tc.get("args", {})
             if isinstance(fn_args, dict):

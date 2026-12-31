@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import time
 
+from .agent import CodeMateAgent
 from .config import Config
 from .tools import ToolRegistry, lint_code, read_file
 from .tools.policy import resolve_workspace_path
@@ -35,12 +36,6 @@ def review_file(source: Path, task_file: Path | None = None) -> dict:
         result.update(status="config_error", report="请先配置模型 API Key。")
         return result
 
-    try:
-        from .agent import CodeMateAgent
-    except ImportError as exc:
-        result.update(status="config_error", report=f"无法加载在线模型依赖 {exc.name}，请按 requirements.txt 安装。")
-        return result
-
     def observe(event, data):
         if event in {"call_tool", "tool_result", "finish", "error", "max_iterations"}:
             result["events"].append({"event": event, **{k: v for k, v in data.items() if k != "content"}})
@@ -53,7 +48,11 @@ def review_file(source: Path, task_file: Path | None = None) -> dict:
         registry = ToolRegistry(workspace_dir=workspace)
         registry.register(read_file)
         registry.register(lint_code)
-        agent = CodeMateAgent(config=config, tool_registry=registry, mode="review")
+        try:
+            agent = CodeMateAgent(config=config, tool_registry=registry, mode="review")
+        except ImportError as exc:
+            result.update(status="config_error", report=f"无法加载在线模型依赖 {exc.name}，请按 requirements.txt 安装。")
+            return result
         prompt = f"{requirement}\n\n待审查文件：{source.name}。请读取文件后给出审查意见和修改建议。"
         start = time.perf_counter()
         answer = agent.run(prompt, on_step=observe)

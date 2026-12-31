@@ -215,6 +215,9 @@ def main(argv=None):
         except ImportError as exc:
             print(f"无法加载在线模型依赖 {exc.name}，请按 requirements.txt 安装。", file=sys.stderr)
             return 1
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
         return 0
     parser = argparse.ArgumentParser(description="CodeMate 单 Agent 代码审查")
     sub = parser.add_subparsers(dest="command", required=True)

@@ -1,5 +1,7 @@
 # Lab1 · Python 代码审查 Agent
 
+当前版本 **2.1.0**。用 `python cli.py --version` 核对版本。
+
 给出一份 Python 源码，先用 AST 提取静态线索，再由一个审查 Agent 调用工具、核对问题并给出建议。支持命令行、Streamlit 和 FastAPI。审查保留输入文件，重构结果需要用户预览并确认。
 
 [开发与验证记录](docs/ITERATIONS.md) · [架构设计](Design.md) · [API 说明](docs/api_spec.md)
@@ -34,6 +36,8 @@ python cli.py
 ```
 
 可为 `review` 添加 `--task-file task.txt`。单次在线审查仅向工具提供目标文件的临时副本，使用读取和静态检查工具。交互命令行支持多轮对话，用 `/tools` 查看工具，用 `/clear` 重置历史。模型未配置时会给出错误提示。
+
+输入 `/mode review` 切到审查模式。默认审查工具没有文件写入权限。Web 中输入的具体检查要求会和源码一起传给当前角色。API 请求可用 `instructions` 指定相同的关注点。
 
 ## Web 和 API
 

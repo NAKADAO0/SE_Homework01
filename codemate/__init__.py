@@ -1,5 +1,4 @@
-"""
-CodeMate-Agent: 一个轻量且强大的全能代码助手智能体系统
-"""
+"""Command-line entry points for CodeMate."""
+from code_analyzer import __version__
 
-__version__ = "1.0.0"
+__all__ = ["__version__"]

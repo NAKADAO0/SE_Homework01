@@ -24,6 +24,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.markdown import Markdown
 from rich.prompt import Prompt
+from code_analyzer import __version__
 from code_analyzer.report_io import check_report_path, export_report
 
 if TYPE_CHECKING:
@@ -219,6 +220,7 @@ def main(argv=None):
             return 2
         return 0
     parser = argparse.ArgumentParser(description="CodeMate 单 Agent 代码审查")
+    parser.add_argument("--version", action="version", version=f"CodeMate {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
     review = sub.add_parser("review", help="调用原审查 Agent，输出一次审查结果")
     review.add_argument("source", type=Path)

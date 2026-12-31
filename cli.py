@@ -78,6 +78,7 @@ def show_help():
 - `/mode <name>` 切换模式，可选 {", ".join(MODE_PROMPTS)}。
 - `/tools` 查看已注册的工具。运行 Python 和 pytest 需另行开启执行权限。
 - `/remember 要求` 固定一条要求，`/forget 编号` 取消固定。
+- `/replace 编号 新要求` 替换一条固定要求，`/retire 轮次` 停用已完成的一轮对话。
 - `/memory` 查看固定要求和上次检索依据。`/recall on` 或 `/recall off` 控制早期要求检索。
 - `/save 名称` 在本机另存固定要求，`/load 名称` 替换当前要求，`/delete 名称` 删除已保存的要求文件。
 - `/clear` 清空本次会话和固定要求，保留主动另存的文件。
@@ -120,7 +121,8 @@ def memory_command(agent: CodeMateAgent, line: str) -> bool:
 
     parts = line.split(maxsplit=1)
     command, value = parts[0].lower(), parts[1] if len(parts) == 2 else ""
-    if command not in {"/remember", "/forget", "/memory", "/recall", "/save", "/load", "/delete"}:
+    if command not in {"/remember", "/forget", "/replace", "/retire", "/memory",
+                       "/recall", "/save", "/load", "/delete"}:
         return False
 
     memory = agent.memory
@@ -136,7 +138,22 @@ def memory_command(agent: CodeMateAgent, line: str) -> bool:
                 console.print(f"最近一次请求带入 {usage.recent_turns} 轮对话，"
                               f"检索到 {len(usage.recalled)} 条早期要求。")
                 for hit in usage.recalled:
-                    console.print(Text(f"第 {hit.turn} 轮 · {hit.text}"))
+                    console.print(Text(f"第 {hit.turn} 轮 · {hit.label} · {hit.text}"))
+                for line in usage.notices():
+                    console.print(Text(line))
+                if usage.conflicts:
+                    console.print("请用 /retire 停用旧轮次，或用 /replace 替换固定要求。")
+        elif command == "/replace":
+            update = value.split(maxsplit=1)
+            if len(update) != 2 or not update[0].isdecimal() or len(update[0]) > 2:
+                raise ValueError("请使用 /replace 编号 新要求。")
+            notes.update(int(update[0]), update[1], secret=agent.config.api_key)
+            console.print(f"已替换第 {update[0]} 条固定要求。")
+        elif command == "/retire":
+            if not value.isdecimal() or len(value) > 7:
+                raise ValueError("请使用 /retire 加已完成的用户轮次。")
+            memory.retire_turn(int(value))
+            console.print(f"已停用第 {value} 轮。原记录仍保留在本次会话中。")
         elif command == "/remember":
             notes.add(value, secret=agent.config.api_key)
             console.print(f"已固定第 {len(notes.items)} 条要求。")

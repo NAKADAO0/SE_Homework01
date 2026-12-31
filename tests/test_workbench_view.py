@@ -144,3 +144,38 @@ def test_invalid_note_is_rejected_without_affecting_the_report(app):
     assert not app.session_state["review_notes"].items
     assert any("密钥" in error.value for error in app.error)
     assert app.session_state["analysis_result"]["model_calls"] == 0
+
+
+def test_workbench_can_update_pins_and_disambiguate_only_the_active_role(app, monkeypatch):
+    from unittest.mock import Mock
+    from code_analyzer.core.chat import LLMResponse
+
+    policy = Mock(use_langchain_tools=False)
+    policy.chat.return_value = LLMResponse(content='{"summary":"已分析","issues":[]}')
+    monkeypatch.setattr("code_analyzer.query.pipeline.live_client", lambda config: policy)
+    app.session_state["config"] = Config(api_key="local-fixture", read_environment=False)
+    app.segmented_control(key="mode").select("在线模型").run()
+    app.text_input(key="note_text_1").input("导出格式必须为 CSV")
+    app.button(key="pin_requirement").click().run()
+    app.text_input(key="replacement_note").input("导出格式必须为 JSON")
+    app.button(key="replace_note").click().run()
+    assert app.session_state["review_notes"].items == ("导出格式必须为 JSON",)
+
+    def request(text):
+        app.text_input(key="prompt_1").input(text)
+        app.button(key="run_live").click().run()
+        assert not app.exception
+        return repr(policy.chat.call_args.kwargs["messages"])
+
+    request("连接超时为 5 秒")
+    request("连接超时为 2 秒")
+    assert any("冲突" in item.value for item in app.warning)
+    app.selectbox(key="retire_choice").select(1).run()
+    app.button(key="retire_turn").click().run()
+    assert not app.exception
+    sent = request("检查连接超时设置")
+    assert "2 秒" in sent and "5 秒" not in sent
+    assert "导出格式必须为 JSON" in sent and "导出格式必须为 CSV" not in sent
+    app.button(key="reset_memory").click().run()
+    assert app.session_state["pipeline"].last_memory is None
+    assert policy.chat.call_count == 3

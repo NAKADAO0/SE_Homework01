@@ -27,8 +27,7 @@ CSS = """
 .cm-brand strong { font-family:Inter,Arial,sans-serif; font-size:24px; font-weight:750; letter-spacing:-.9px; }
 .cm-divider { width:1px; height:20px; margin:0 5px; background:#cad5e4; }
 .cm-subtitle { font-size:15px; color:#4e617e; }
-.cm-version,.cm-meta { margin-left:auto; color:var(--muted); font-size:13px; white-space:nowrap; }
-.cm-version { font:13px var(--cm-mono); }
+.cm-meta { margin-left:auto; color:var(--muted); font-size:13px; white-space:nowrap; }
 .cm-file { min-height:38px; }
 .cm-file strong { font:600 16px var(--cm-mono); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .cm-py { font:700 11px var(--cm-mono); display:inline-block; padding:6px; border-radius:6px;
@@ -83,7 +82,6 @@ CSS = """
     .cm-lineno { width:39px; padding-right:8px; margin-right:9px; }
     .cm-row .cm-lineno::before { left:5px; width:5px; height:5px; }
     .cm-text { min-width:0; white-space:pre-wrap; overflow-wrap:anywhere; }
-    .cm-version { font-size:11px; }
     .cm-brand { flex-wrap:wrap; }
     .cm-title { gap:6px; }
     .cm-issue code { white-space:pre-wrap; overflow-wrap:anywhere; }

@@ -44,7 +44,6 @@ def test_submission_archive_excludes_secrets_and_generated_files(tmp_path, monke
         "README.md",
         "launcher.py",
         "samples/cses1643_v1.py",
-        "docs/ITERATIONS.md",
         "assets/01_workbench_overview.png",
         "web_app.py",
         ".env.example",

@@ -39,3 +39,16 @@ def test_batch_review_missing_key_exits_without_interaction(tmp_path, monkeypatc
     monkeypatch.setenv("OPENAI_API_KEY", "")
     assert cli.main(["review", str(source), "--json"]) != 0
     assert json.loads(capsys.readouterr().out)["status"] == "config_error"
+
+
+def test_version_is_shared_across_cli_and_api(capsys):
+    import pytest
+    import codemate
+    import code_analyzer
+    from backend.app import app
+
+    with pytest.raises(SystemExit) as result:
+        cli.main(["--version"])
+    assert result.value.code == 0
+    assert code_analyzer.__version__ == codemate.__version__ == app.version
+    assert capsys.readouterr().out.strip() == f"CodeMate {app.version}"

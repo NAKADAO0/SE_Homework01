@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from pathlib import Path
 
@@ -25,6 +24,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.markdown import Markdown
 from rich.prompt import Prompt
+from code_analyzer import __version__
 from code_analyzer.report_io import check_report_path, export_report
 
 if TYPE_CHECKING:
@@ -144,13 +144,11 @@ def interactive():
     # 如果没有配置 Key，允许在终端即时输入
     if not config.has_valid_api_key():
         console.print("[yellow]提示：检测到未配置 API Key。你可直接在下方粘贴 DeepSeek API Key（或按回车跳过；未配置密钥时无法调用模型）：[/yellow]")
-        manual_key = Prompt.ask("请输入 DEEPSEEK_API_KEY", default="")
+        manual_key = Prompt.ask("请输入 DEEPSEEK_API_KEY", default="", password=True)
         if manual_key.strip():
             config.api_key = manual_key.strip()
-            os.environ["DEEPSEEK_API_KEY"] = config.api_key
 
-    agent = CodeMateAgent(config=config)
-    agent.switch_mode("review")
+    agent = CodeMateAgent(config=config, mode="review")
     on_step_cb = make_step_callback()
 
     console.print("\n[bold green]Ready! CodeReviewerAgent 审查专家已就绪。请输入审查需求或代码路径（如 '审查 samples/demo_shopping_cart.py'，输入 /help 查看指引，输入 /exit 退出）：[/bold green]\n")
@@ -217,8 +215,12 @@ def main(argv=None):
         except ImportError as exc:
             print(f"无法加载在线模型依赖 {exc.name}，请按 requirements.txt 安装。", file=sys.stderr)
             return 1
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
         return 0
     parser = argparse.ArgumentParser(description="CodeMate 单 Agent 代码审查")
+    parser.add_argument("--version", action="version", version=f"CodeMate {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
     review = sub.add_parser("review", help="调用原审查 Agent，输出一次审查结果")
     review.add_argument("source", type=Path)

@@ -1808,9 +1808,7 @@ with st.sidebar:
             st.caption(fn["description"])
 
     if st.button("🗑️ 重置 IDE 状态与记忆", use_container_width=True):
-        for agent in (st.session_state.pipeline.reviewer_agent, st.session_state.pipeline.tester_agent,
-                      st.session_state.pipeline.refactor_agent, st.session_state.pipeline.explainer_agent):
-            agent.reset()
+        st.session_state.pipeline.reset()
         st.session_state.reviewed = False
         st.session_state.detected_issues = []
         st.session_state.fixed_risk_ids = set()
@@ -1954,6 +1952,7 @@ with body_left:
                     task_type=task_type,
                     on_step=step_cb,
                     source_kind="code",
+                    instructions=prompt_text,
                 )
                 status_box.update(label="分析完成" if pipeline_res.get("success") else "分析失败", state="complete" if pipeline_res.get("success") else "error", expanded=False)
 

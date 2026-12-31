@@ -1,188 +1,139 @@
-"""
-核心两阶段分析流水线 (Two-Phase Code Pipeline)
-企业级智能代码多阶段协同编排设计。
+"""Parse a source snapshot, dispatch one role and validate its answer."""
 
-架构流程：
-Phase 1: 零 LLM 共享特征抽取与 AST 规则初筛 (RuleEngine)
-Phase 2: 垂直领域专家 Agent 并行/定向推理 (Agents: Reviewer / Tester / Refactor / Explainer)
-Phase 3: 校验去重与最终统一呈现 (Verifier & Dedup)
-"""
+from copy import deepcopy
+from typing import Any
 
-from typing import Dict, Any, Optional, Callable
-from ..core.config import Config
+from ..agents import (BaseCodeAgent, CodeExplainerAgent, CodeRefactorAgent,
+                      CodeReviewerAgent, TestGeneratorAgent)
 from ..core.chat import ChatPolicy, live_client
-from codemate.tools.policy import resolve_workspace_path
+from ..core.config import Config
+from ..core.runtime import StepCallback
+from .request import Source, build_prompt
 from .rule_engine import RuleEngine
 from .verifier import Verifier
-from ..agents.reviewer_agent import CodeReviewerAgent
-from ..agents.explainer_agent import CodeExplainerAgent
-from ..agents.tester_agent import TestGeneratorAgent
-from ..agents.refactor_agent import CodeRefactorAgent
+
+ROLES = {
+    "review": CodeReviewerAgent,
+    "explain": CodeExplainerAgent,
+    "refactor": CodeRefactorAgent,
+    "test": TestGeneratorAgent,
+}
+
+
+def _items(issues):
+    return [item.model_dump(mode="json") for item in issues]
 
 
 class CodePipeline:
-    """两阶段多 Agent 代码分析流水线编排器"""
+    """One conversation per active role within a CLI or Web session."""
 
-    def __init__(self, config: Optional[Config] = None, *, llm: Optional[ChatPolicy] = None):
+    def __init__(self, config: Config | None = None, *, llm: ChatPolicy | None = None):
         self.config = config or Config.from_env()
         self.llm = llm if llm is not None else live_client(self.config)
         self.rule_engine = RuleEngine()
         self.verifier = Verifier()
+        self._agents: dict[str, BaseCodeAgent] = {}
 
-        # 挂载各垂直领域专家智能体
-        self.reviewer_agent = CodeReviewerAgent(config=self.config, llm=self.llm)
-        self.explainer_agent = CodeExplainerAgent(config=self.config, llm=self.llm)
-        self.tester_agent = TestGeneratorAgent(config=self.config, llm=self.llm)
-        self.refactor_agent = CodeRefactorAgent(config=self.config, llm=self.llm)
+    def _agent(self, task: str) -> BaseCodeAgent:
+        if task not in self._agents:
+            self._agents[task] = ROLES[task](config=self.config, llm=self.llm)
+        return self._agents[task]
+
+    @property
+    def active_roles(self) -> tuple[str, ...]:
+        return tuple(self._agents)
+
+    @property
+    def reviewer_agent(self):
+        return self._agent("review")
+
+    @property
+    def tester_agent(self):
+        return self._agent("test")
+
+    @property
+    def refactor_agent(self):
+        return self._agent("refactor")
+
+    @property
+    def explainer_agent(self):
+        return self._agent("explain")
+
+    def reset(self) -> None:
+        for agent in self._agents.values():
+            agent.reset()
+        self._agents.clear()
+
+    def new_session(self) -> "CodePipeline":
+        """Share the stateless transport without reusing any prior transcript."""
+        return CodePipeline(self.config, llm=self.llm)
 
     def run_pipeline(
-        self,
-        target: str,
-        task_type: str = "review",
-        on_step: Optional[Callable[[str, Dict[str, Any]], None]] = None,
-        source_kind: str = "auto",
-    ) -> Dict[str, Any]:
-        """
-        运行完整流水线
-        :param target: 代码字符串或代码文件路径
-        :param task_type: "review" | "explain" | "test" | "refactor"
-        :param on_step: 观察者回调
-        """
-        def notify(event: str, data: Dict[str, Any]):
-            if on_step:
+        self, target: str, task_type: str = "review",
+        on_step: StepCallback | None = None, source_kind: str = "auto",
+        *, instructions: str = "",
+    ) -> dict[str, Any]:
+        def notify(event: str, **data) -> None:
+            if on_step is not None:
                 try:
-                    on_step(event, data)
+                    on_step(event, deepcopy(data))
                 except Exception:
-                    pass
+                    # Optional observers may close while a review is running.
+                    return
 
-        def fail(message, error_type="input_error", **extra):
-            notify("pipeline_error", {"error": message, "error_type": error_type})
+        def fail(message: str, error_type: str = "input_error", **extra):
+            notify("pipeline_error", error=message, error_type=error_type)
             return {"success": False, "error": message, "error_type": error_type, **extra}
 
-        if task_type not in {"review", "test", "refactor", "explain"}:
+        if task_type not in ROLES:
             return fail("不支持的任务类型")
-        if source_kind not in {"auto", "code", "file"}:
-            return fail("不支持的输入类型")
-        if not isinstance(target, str) or not target.strip():
-            return fail("代码或文件路径不能为空")
+        if not isinstance(instructions, str):
+            return fail("任务说明必须是文本")
+        try:
+            source = Source.load(target, source_kind, self.config.workspace_dir)
+        except (ValueError, OSError, RuntimeError) as error:
+            return fail(str(error))
 
-        # 显式 code/file 消除歧义；兼容旧调用的 auto 仅识别单行 .py 路径。
-        file_path_str = None
-        code_content = target
-        is_file = source_kind == "file" or (
-            source_kind == "auto" and "\n" not in target and "\r" not in target
-            and target.strip().lower().endswith(".py")
-        )
-        if is_file:
-            try:
-                p = resolve_workspace_path(target.strip(), self.config.workspace_dir)
-                if not p.is_file():
-                    return fail("目标文件不存在或不是普通文件")
-                file_path_str = str(p)
-                with open(p, "r", encoding="utf-8") as f:
-                    code_content = f.read()
-            except Exception as e:
-                return fail(f"无法读取目标文件: {e}")
-        if not code_content.strip():
-            return fail("代码内容为空")
+        notify("pipeline_start", task_type=task_type, target=source.filename or "内存代码片段",
+               lines=len(source.code.splitlines()))
+        try:
+            scan = self.rule_engine.analyze_source(source.code)
+        except RecursionError:
+            return fail("源码嵌套过深，无法完成静态检查")
+        notify("phase1_complete", syntax_valid=scan["syntax_valid"], functions=scan["functions"],
+               classes=scan["classes"], initial_issues_count=len(scan["issues"]))
+        if not scan["syntax_valid"]:
+            return fail(scan["error"], "syntax_error", issues=_items(scan["issues"]))
 
-        notify("pipeline_start", {
-            "task_type": task_type,
-            "target": file_path_str or "内存代码片段",
-            "lines": len(code_content.splitlines()),
-        })
+        agent = self._agent(task_type)
+        prompt = build_prompt(source, task_type, instructions, scan["issues"], self.config.allow_execution)
+        notify("phase2_dispatch", agent=agent.name)
+        answer = agent.run(prompt, on_step=on_step)
+        if agent.last_run_status != "success":
+            return fail(answer, agent.last_run_status, issues=_items(scan["issues"]))
 
-        # ================= Phase 1: 静态规则引擎初筛 (零 LLM) =================
-        phase1_result = self.rule_engine.analyze_source(code_content)
-        notify("phase1_complete", {
-            "syntax_valid": phase1_result["syntax_valid"],
-            "functions": phase1_result["functions"],
-            "classes": phase1_result["classes"],
-            "initial_issues_count": len(phase1_result["issues"]),
-        })
+        result = self._report(source, task_type, scan, agent.name, answer)
+        notify("pipeline_finish", task_type=task_type, status="success")
+        return result
 
-        if not phase1_result["syntax_valid"]:
-            return fail(phase1_result["error"], "syntax_error", issues=[
-                i.model_dump(mode="json") for i in phase1_result["issues"]
-            ])
-
-        # ================= Phase 2: 专业领域 Agent 深度推理 =================
-        context_hint = ""
-        if file_path_str:
-            context_hint = f"目标文件路径: {file_path_str}\n"
-
-        if phase1_result["issues"]:
-            smell_texts = [f"行 {i.line}: {i.description}" for i in phase1_result["issues"]]
-            context_hint += f"【Phase 1 静态初筛发现的线索】:\n" + "\n".join(smell_texts) + "\n"
-
-        agent_output = ""
-        selected_agent = None
-
-        if task_type == "review":
-            selected_agent = self.reviewer_agent
-            prompt = (
-                f"{context_hint}请深度审查以下代码，发现所有潜在 Bug、异常崩溃点与代码风险隐患，"
-                f"并给出修复后的对比代码：\n\n```python\n{code_content}\n```"
-            )
-            prompt += (
-                '\n最终回答必须为 JSON 对象（不要 Markdown）：'
-                '{"summary":"审查总结", "issues":[{"line":1,"category":"分类",'
-                '"severity":"CRITICAL|HIGH|MEDIUM|LOW","description":"依据",'
-                '"suggestion":"改进建议"}]}。行号使用本次给定源码行号。'
-                '只列出有代码依据的问题，不把规则线索当作已证实缺陷。'
-            )
-        elif task_type == "test":
-            selected_agent = self.tester_agent
-            prompt = (
-                f"{context_hint}请为以下代码编写高覆盖率的 pytest 单元测试，"
-                f"并主动调用 execute_python_code 工具在沙箱中运行验证，确保测试全部通过：\n\n```python\n{code_content}\n```"
-            )
-        elif task_type == "refactor":
-            selected_agent = self.refactor_agent
-            prompt = (
-                f"{context_hint}请对以下代码进行架构重构，消除风险隐患（除零隐患、句柄泄露、硬编码if-elif等），应用合适设计模式（如策略模式、上下文管理器）。\n"
-                f"【极其重要的要求】：请在重构设计说明后，必须在回答的最末尾使用独立的 ```python 代码块输出【整份完整的重构后 Python 源码】（第一行写 # FULL_REFACTORED_CODE 注释）。必须包含原业务中的全部类与所有函数，保证可以直接替换原代码完整运行，严禁省略或局部替换！\n\n```python\n{code_content}\n```"
-            )
-        elif task_type == "explain":
-            selected_agent = self.explainer_agent
-            prompt = (
-                f"{context_hint}请详细解释以下代码的执行流程、核心算法原理解析与时空复杂度：\n\n```python\n{code_content}\n```"
-            )
-        else:
-            selected_agent = self.reviewer_agent
-            prompt = f"请分析以下代码：\n\n```python\n{code_content}\n```"
-
-        notify("phase2_dispatch", {"agent": selected_agent.name})
-        agent_output = selected_agent.run(prompt, on_step=on_step)
-
-        if selected_agent.last_run_status != "success":
-            return fail(agent_output, selected_agent.last_run_status,
-                        issues=[i.model_dump(mode="json") for i in phase1_result["issues"]])
-
-        # ================= Phase 3: 聚合与校验 (Verifier) =================
-        display_report, llm_issues, warnings = agent_output, [], []
-        if task_type == "review":
-            report, warnings = self.verifier.parse_review(agent_output, code_content)
-            display_report, llm_issues = report.summary, report.issues
-        final_issues = self.verifier.dedup_and_sort(phase1_result["issues"] + llm_issues)
-        notify("pipeline_finish", {"task_type": task_type, "status": "success"})
-
+    def _report(self, source: Source, task: str, scan: dict, role: str, answer: str) -> dict:
+        summary, findings, warnings = answer, [], []
+        if task == "review":
+            parsed, warnings = self.verifier.parse_review(answer, source.code)
+            summary, findings = parsed.summary, parsed.issues
+        merged = self.verifier.dedup_and_sort(scan["issues"] + findings)
         return {
             "success": True,
-            "task_type": task_type,
-            "target": file_path_str or "inline_code",
-            "issues": [i.model_dump(mode="json") for i in final_issues],
+            "task_type": task,
+            "target": source.filename or "inline_code",
+            "issues": _items(merged),
             "warnings": warnings,
             "phase1": {
-                "syntax_valid": phase1_result["syntax_valid"],
-                "functions": phase1_result["functions"],
-                "classes": phase1_result["classes"],
-                "rule_issues": [i.model_dump(mode="json") for i in phase1_result["issues"]],
+                "syntax_valid": scan["syntax_valid"], "functions": scan["functions"],
+                "classes": scan["classes"], "rule_issues": _items(scan["issues"]),
             },
             "phase2": {
-                "agent_name": selected_agent.name,
-                "report": display_report,
-                "raw_report": agent_output,
-                "llm_issues": [i.model_dump(mode="json") for i in llm_issues],
+                "agent_name": role, "report": summary, "raw_report": answer,
+                "llm_issues": _items(findings),
             },
         }

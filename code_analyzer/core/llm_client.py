@@ -9,10 +9,11 @@ from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_excep
 from openai import APIConnectionError, APITimeoutError, RateLimitError, InternalServerError
 
 from langchain_openai import ChatOpenAI
-from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage, ToolMessage
+from langchain_core.messages import BaseMessage
 
 from .chat import LLMResponse
 from .config import Config
+from .memory import to_langchain_messages
 
 
 class LLMClient:
@@ -41,49 +42,7 @@ class LLMClient:
     @staticmethod
     def _convert_to_langchain_messages(messages: List[Union[Dict[str, Any], BaseMessage]]) -> List[BaseMessage]:
         """将通用消息格式转换为 LangChain BaseMessage 序列"""
-        lc_msgs: List[BaseMessage] = []
-        for m in messages:
-            if isinstance(m, BaseMessage):
-                lc_msgs.append(m)
-                continue
-
-            role = m.get("role")
-            content = m.get("content", "") or ""
-
-            if role == "system":
-                lc_msgs.append(SystemMessage(content=content))
-            elif role == "user":
-                lc_msgs.append(HumanMessage(content=content))
-            elif role == "assistant":
-                tc_raw = m.get("tool_calls")
-                if tc_raw:
-                    formatted_tcs = []
-                    for tc in tc_raw:
-                        if "function" in tc:
-                            fn = tc["function"]
-                            args = fn.get("arguments", {})
-                            if isinstance(args, str):
-                                try:
-                                    args = json.loads(args) if args.strip() else {}
-                                except Exception:
-                                    args = {}
-                            formatted_tcs.append({
-                                "name": fn.get("name", ""),
-                                "args": args,
-                                "id": tc.get("id", ""),
-                            })
-                        elif "name" in tc and "args" in tc:
-                            formatted_tcs.append(tc)
-                    lc_msgs.append(AIMessage(content=content, tool_calls=formatted_tcs))
-                else:
-                    lc_msgs.append(AIMessage(content=content))
-            elif role == "tool":
-                lc_msgs.append(ToolMessage(
-                    content=content,
-                    tool_call_id=m.get("tool_call_id", ""),
-                    name=m.get("name", ""),
-                ))
-        return lc_msgs
+        return to_langchain_messages(messages)
 
     @retry(
         retry=retry_if_exception_type((APIConnectionError, APITimeoutError, RateLimitError, InternalServerError)),
@@ -117,13 +76,15 @@ class LLMClient:
         # 执行 LangChain 推理调用
         ai_msg = runnable.invoke(lc_messages)
 
+        if getattr(ai_msg, "invalid_tool_calls", None):
+            raise ValueError("模型返回了无法解析的工具调用")
         content = str(ai_msg.content or "")
         standardized_tool_calls: List[Dict[str, Any]] = []
 
         # 提取 LangChain 格式的 tool_calls
         raw_tool_calls = getattr(ai_msg, "tool_calls", None) or []
-        for tc in raw_tool_calls:
-            call_id = tc.get("id") or f"call_{tc.get('name', 'tool')}"
+        for index, tc in enumerate(raw_tool_calls, start=1):
+            call_id = tc.get("id") or f"call_{index}"
             fn_name = tc.get("name", "")
             fn_args = tc.get("args", {})
             if isinstance(fn_args, dict):

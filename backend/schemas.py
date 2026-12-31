@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, model_validator
 class CodeAnalyzeRequest(BaseModel):
     code: Optional[str] = Field(None, description="源代码内容字符串")
     file_path: Optional[str] = Field(None, description="目标代码文件路径")
+    instructions: str = Field("", description="本次审查关注点", max_length=4096)
     task_type: Literal["review", "test", "refactor", "explain"] = "review"
 
     @model_validator(mode="after")

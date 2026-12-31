@@ -99,7 +99,7 @@ class ASTAnalysisVisitor(ast.NodeVisitor):
         if node.returns:
             self.visit(node.returns)
         self.functions.append(node.name)
-        num_args = len(node.args.args)
+        num_args = len(node.args.posonlyargs) + len(node.args.args) + len(node.args.kwonlyargs)
         if num_args > 6:
             self.smells.append(CodeSmellItem(
                 line=node.lineno,
@@ -111,15 +111,15 @@ class ASTAnalysisVisitor(ast.NodeVisitor):
             ))
 
         # 检查可变默认形参 (Mutable Default Argument)
-        for default in node.args.defaults:
+        for default in node.args.defaults + node.args.kw_defaults:
             if isinstance(default, (ast.List, ast.Dict, ast.Set)):
                 self.smells.append(CodeSmellItem(
                     line=default.lineno if hasattr(default, "lineno") else node.lineno,
                     category="⚙️ 可变默认参数陷阱 (Mutable Default)",
                     severity=RiskSeverity.MEDIUM,
-                    description=f"函数 '{node.name}' 使用了可变容器作为默认参数值，跨调用时将产生全局副作用和数据污染。",
+                    description=f"函数 '{node.name}' 使用了可变容器作为默认参数值，多次调用可能共用同一个容器。",
                     suggestion="建议将默认值设为 None，并在函数体内做动态判断赋值。",
-                    snippet=self._get_snippet(node.lineno),
+                    snippet=self._get_snippet(default.lineno),
                 ))
 
         before = self._safe_divisors
@@ -185,7 +185,7 @@ class ASTAnalysisVisitor(ast.NodeVisitor):
                     category="➗ 除零致命风险 (ZeroDivisionError)",
                     severity=RiskSeverity.CRITICAL,
                     description=f"检测到除法/取模使用 {denom_desc}；静态规则未识别到有效前置防御，请结合输入约束确认除零风险。",
-                    suggestion="执行除法前必须做边界校验，例如 `if not items: return 0.0` 或判断除数大于0。",
+                    suggestion="按需求处理分母等于 0 的情况。负数是否允许由业务约束决定。",
                     snippet=self._get_snippet(node.lineno),
                 ))
         self.generic_visit(node)
@@ -242,6 +242,8 @@ class RuleEngine:
 
         try:
             tree = ast.parse(code)
+            # Parsing alone accepts e.g. a module-level return. Compile, never execute.
+            compile(tree, "<review>", "exec", dont_inherit=True)
         except SyntaxError as e:
             return {
                 "syntax_valid": False,

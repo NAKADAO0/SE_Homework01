@@ -39,6 +39,8 @@ HTTP 200 的 `data` 与 CLI 的离线报告共用 [StaticReview](../code_analyze
 
 HTTP 200 的 `data.issues` 为校验后去重排序的列表。原始线索位于 `phase1.rule_issues`，回答、原文和模型问题位于 `phase2.report`、`phase2.raw_report`、`phase2.llm_issues`。报告存在 `warnings` 时，需查看哪些问题被忽略。
 
+使用 `deepseek-flash` 审查时，服务会请求 JSON 报告，并在工具返回后继续使用同一格式。逐条核对行号后，系统按行号和分类合并相同问题。解释、测试生成和重构仍使用文本回答。
+
 | HTTP 状态 | 含义 | 读取方式 |
 | --- | --- | --- |
 | 400 | 读取失败或源代码无效 | data.error_type 与 data.error |

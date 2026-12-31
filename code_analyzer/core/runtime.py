@@ -4,7 +4,7 @@ from collections.abc import Callable
 from copy import deepcopy
 from typing import Any
 
-from .chat import ChatPolicy, live_client
+from .chat import ChatPolicy, JsonChatPolicy, live_client
 from .config import Config
 from .memory import ConversationMemory
 from codemate.tools.registry import ToolRegistry
@@ -32,6 +32,8 @@ def _validate_batch(calls: list[dict], capacity: int) -> None:
 
 class AgentRuntime:
     """A session owns its history, policy and permission-scoped registry."""
+
+    json_output = False
 
     def __init__(
         self, *, name: str, config: Config, memory: ConversationMemory,
@@ -91,13 +93,16 @@ class AgentRuntime:
         self.memory.add_user_message(user_prompt)
         emit("start", {"prompt": user_prompt, **self.start_context()})
         tools = self.langchain_tools or self.tool_registry.get_tools_schema()
+        chat = self.llm.chat
+        if self.json_output and isinstance(self.llm, JsonChatPolicy):
+            chat = self.llm.chat_json
         limit = self.config.max_iterations
         for iteration in range(1, limit + 1):
             messages = self.memory.get_messages()
             if not self.config.allow_execution:
                 messages[0]["content"] += "\n当前禁止执行代码或 pytest，不得声称测试已运行或通过。"
             try:
-                response = self.llm.chat(messages=messages, tools=tools or None)
+                response = chat(messages=messages, tools=tools or None)
                 calls, content = response.tool_calls, response.content or ""
                 # The leading system message and requesting assistant must fit too.
                 _validate_batch(calls, self.memory.max_messages - 2)

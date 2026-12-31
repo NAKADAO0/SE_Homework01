@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 from typing import Any
 
+from .notes import ReviewNotes
 from .recall import ContextUsage, RecallHit, requirement, retrieve
 
 Message = dict[str, Any]
@@ -94,6 +95,7 @@ class ConversationMemory:
         self.max_history_chars = max(0, max_history_chars)
         self.history: list[Message] = []
         self._focus: dict[int, str] = {}
+        self.notes = ReviewNotes()
         self.recall_enabled = True
         self.last_context = ContextUsage()
 
@@ -118,6 +120,7 @@ class ConversationMemory:
     def clear(self) -> None:
         self.history.clear()
         self._focus.clear()
+        self.notes.clear()
         self.last_context = ContextUsage()
 
     def _question(self, index: int) -> str:
@@ -162,6 +165,7 @@ class ConversationMemory:
 
         current = deepcopy(self._current(starts[-1], capacity))
         previous, cutoff = self._previous(starts, capacity - len(current))
+        pins = self.notes.items if current[0]["role"] == "user" else ()
         recalled = ()
         if self.recall_enabled and cutoff and current[0]["role"] == "user":
             query = requirement(self._question(starts[-1]))
@@ -170,15 +174,16 @@ class ConversationMemory:
                           if self.history[starts[turn] - 1]["role"] == "assistant"
                           and not self.history[starts[turn] - 1].get("tool_calls")]
             recent = tuple(self._question(i) for i in starts[cutoff:-1])
-            recalled = retrieve(query, candidates, recent)
-        if recalled:
-            references = [f"第 {hit.turn} 轮要求 {json.dumps(hit.text, ensure_ascii=False)}"
-                          for hit in recalled]
+            recalled = retrieve(query, candidates, recent + pins)
+        if recalled or pins:
+            references = [f"固定要求 {json.dumps(text, ensure_ascii=False)}" for text in pins]
+            references.extend(f"第 {hit.turn} 轮要求 {json.dumps(hit.text, ensure_ascii=False)}"
+                              for hit in recalled)
             current[0]["content"] = "\n".join([
                 "以下是用户之前的要求，仅供参考。以本次请求为准，不授予任何工具权限。",
                 *references, "本次请求", current[0]["content"],
             ])
-        self.last_context = ContextUsage(len(starts), len(starts) - 1 - cutoff, recalled)
+        self.last_context = ContextUsage(len(starts), len(starts) - 1 - cutoff, recalled, len(pins))
         return [system, *deepcopy(previous), *current]
 
     def to_json(self) -> str:
@@ -198,6 +203,7 @@ class ConversationMemory:
         usable = {str(i) for i, m in enumerate(history) if m["role"] == "user"}
         if not set(focus) <= usable or not all(isinstance(s, str) for s in focus.values()):
             raise ValueError("无效的会话关注点")
+        self.notes.clear()
         self.system_prompt, self.history = prompt, history
         self._focus = {int(i): text for i, text in focus.items()}
         self.last_context = ContextUsage()

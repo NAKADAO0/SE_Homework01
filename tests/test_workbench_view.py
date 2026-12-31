@@ -5,9 +5,10 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from code_analyzer import __version__
 from code_analyzer.core.config import Config
 from code_analyzer.schemas.code_types import CodeSmellItem
-from code_analyzer.workbench.presentation import code_html, file_label, issue_html, trace_html
+from code_analyzer.workbench.presentation import code_html, file_label, header, issue_html, trace_html
 
 
 @pytest.fixture
@@ -21,6 +22,12 @@ def app(monkeypatch):
     assert not ui.exception
     yield ui
     assert not ui.exception
+
+
+def test_header_identifies_the_tool_without_a_release_number():
+    banner = header()
+    assert "CodeMate" in banner and "Python 代码审查" in banner
+    assert __version__ not in banner
 
 
 def test_default_screen_reports_only_observed_static_findings(app):

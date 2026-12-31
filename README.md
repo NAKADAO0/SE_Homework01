@@ -1,10 +1,8 @@
 # Lab1 · Python 代码审查 Agent
 
-当前版本 **2.2.0**。用 `python cli.py --version` 核对版本。
-
 给出一份 Python 源码，先用 AST 提取静态线索，再由一个审查 Agent 调用工具、核对问题并给出建议。支持命令行、Streamlit 和 FastAPI。审查保留输入文件，重构结果需要用户预览并确认。
 
-[开发与验证记录](docs/ITERATIONS.md) · [架构设计](Design.md) · [API 说明](docs/api_spec.md)
+[架构设计](Design.md) · [API 说明](docs/api_spec.md)
 
 ## 本地审查一份 Python 文件
 
@@ -75,4 +73,4 @@ python package_submission.py 10086 张三
 
 示例身份仅用于说明命令格式。正式打包请替换为本人学号和姓名。脚本按白名单打包源代码、测试、示例、说明和启动器，排除本地凭据、Git、运行记录和课件。同一环境下相同内容生成的 ZIP 不受文件时间戳影响。可选视频需在调用 `package_project` 时通过 `extra_files` 显式指定。
 
-测试覆盖工具调用、输入和输出边界、报告解析、Web 和 API、启动器、打包失败恢复。详见 [迭代与复核步骤](docs/ITERATIONS.md)。
+测试覆盖工具调用、输入和输出边界、报告解析、Web 和 API、启动器、打包失败恢复。模型调用使用测试替身，无需配置密钥。验收时，可用上面的订单样例检查三处风险，再用全负数样例核对审查结论。

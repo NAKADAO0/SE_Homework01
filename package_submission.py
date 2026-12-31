@@ -19,7 +19,7 @@ ROOT_FILES = {
 }
 SOURCE_DIRS = {"backend", "code_analyzer", "codemate", "samples", "tests"}
 MATERIALS = {
-    ".streamlit/config.toml", "docs/api_spec.md", "docs/ITERATIONS.md",
+    ".streamlit/config.toml", "docs/api_spec.md",
     "assets/01_workbench_overview.png", "assets/02_react_agent_loop.png",
     "assets/03_risk_dashboard_and_diff.png", "assets/04_auto_fix_and_audit_report.png",
 }

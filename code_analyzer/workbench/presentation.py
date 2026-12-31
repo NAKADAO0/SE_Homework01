@@ -7,7 +7,6 @@ from pygments import highlight
 from pygments.formatters import HtmlFormatter
 from pygments.lexers import PythonLexer
 
-from .. import __version__
 from ..schemas.code_types import CodeSmellItem
 from ..query.verifier import Verifier
 
@@ -25,12 +24,11 @@ TITLES = {
 
 
 def header() -> str:
-    return f"""
+    return """
     <header class="cm-brand">
       <span class="cm-logo" aria-hidden="true"><i></i></span>
       <strong>CodeMate</strong><span class="cm-divider"></span>
       <span class="cm-subtitle">Python 代码审查</span>
-      <span class="cm-version">v{__version__}</span>
     </header>"""
 
 

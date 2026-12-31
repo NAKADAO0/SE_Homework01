@@ -9,7 +9,8 @@ tenacity>=8.2.0
 
 # 交互界面
 rich>=13.0.0
-streamlit>=1.30.0
+streamlit>=1.69.0,<2
+pygments>=2.16.0
 fastapi>=0.110.0
 uvicorn>=0.30.0
 

@@ -3,6 +3,7 @@
 """
 
 import os
+import shutil
 import stat
 import sys
 import tempfile
@@ -49,6 +50,17 @@ def submission_files(root_dir: Path):
                 yield relative_path
 
 
+def _write_member(archive: zipfile.ZipFile, path: Path, name: str) -> None:
+    """Stream large files. Local timestamps and permissions are not part of the submission."""
+    info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+    info.create_system = 3
+    info.external_attr = 0o100644 << 16
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.file_size = path.stat().st_size
+    with path.open("rb") as source, archive.open(info, "w") as member:
+        shutil.copyfileobj(source, member, length=1024 * 1024)
+
+
 def package_project(student_id: str, student_name: str, output_dir=None, extra_files=None):
     root_dir = Path(__file__).resolve().parent
     if not student_id.isdecimal() or not student_name.strip() or any(
@@ -59,7 +71,9 @@ def package_project(student_id: str, student_name: str, output_dir=None, extra_f
     destination = Path(output_dir).resolve() if output_dir else root_dir
     destination.mkdir(parents=True, exist_ok=True)
     output_path = destination / archive_name
-    extras = [Path(p).resolve() for p in (extra_files or [])]
+    extras = sorted((Path(p).resolve() for p in (extra_files or [])), key=lambda p: p.name)
+    if len({p.name.casefold() for p in extras}) != len(extras):
+        raise ValueError("附加视频文件名重复")
     if any(not p.is_file() or p.suffix.lower() != ".mp4" for p in extras):
         raise ValueError("附加提交文件仅支持 MP4 演示视频")
 
@@ -70,9 +84,9 @@ def package_project(student_id: str, student_name: str, output_dir=None, extra_f
     try:
         with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as zipf:
             for relative_path in submission_files(root_dir):
-                zipf.write(root_dir / relative_path, relative_path.as_posix())
+                _write_member(zipf, root_dir / relative_path, relative_path.as_posix())
             for path in extras:
-                zipf.write(path, path.name)
+                _write_member(zipf, path, path.name)
             count = len(zipf.namelist())
         size_kb = temporary.stat().st_size / 1024
         if temporary.stat().st_size >= 200 * 1024 * 1024:

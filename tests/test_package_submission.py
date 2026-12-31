@@ -89,8 +89,73 @@ def test_packaging_error_preserves_previous_delivery(tmp_path, monkeypatch):
     previous.write_bytes(b"previous")
     def fail_write(*args, **kwargs):
         raise OSError("no space")
-    monkeypatch.setattr(ZipFile, "write", fail_write)
+    monkeypatch.setattr(ZipFile, "open", fail_write)
     with pytest.raises(OSError):
         package_submission.package_project("10086", "tester")
     assert previous.read_bytes() == b"previous"
     assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_source_archive_is_independent_of_file_timestamps(tmp_path, monkeypatch):
+    import os
+
+    project = tmp_path / "source"
+    project.mkdir()
+    monkeypatch.setattr(package_submission, "__file__", str(project / "package_submission.py"))
+    guide = project / "README.md"
+    guide.write_text("test", encoding="utf-8")
+    first = package_submission.package_project("10086", "Test").read_bytes()
+    os.utime(guide, (1700000000, 1700000000))
+    second = package_submission.package_project("10086", "Test").read_bytes()
+    assert first == second
+
+
+def test_repeated_video_names_do_not_replace_the_last_package(tmp_path, monkeypatch):
+    monkeypatch.setattr(package_submission, "__file__", str(tmp_path / "package_submission.py"))
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"fixture")
+    previous = tmp_path / "10086Test.zip"
+    previous.write_bytes(b"previous")
+    with pytest.raises(ValueError):
+        package_submission.package_project("10086", "Test", extra_files=[video, video])
+    assert previous.read_bytes() == b"previous"
+
+
+def test_extracted_source_can_review_the_included_example(tmp_path):
+    import hashlib
+    import json
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+
+    archive = package_submission.package_project("10086", "Test", output_dir=tmp_path)
+    root = tmp_path / "clean checkout"
+    with ZipFile(archive) as delivery:
+        assert delivery.testzip() is None
+        names = delivery.namelist()
+        assert "code_analyzer/workbench/view.py" in names
+        assert ".streamlit/config.toml" in names
+        assert "web_app.py" in names and "requirements.txt" in names
+        assert not any(name.endswith((".env", ".zip", ".pptx", ".mp4")) for name in names)
+        assert not any(name.startswith(("build/", "local-delivery/", ".git/")) for name in names)
+        delivery.extractall(root)
+    source = root / "samples/order_export.py"
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", AGENT_TIMEOUT="invalid")
+    # Keep installed dependencies on the path but exclude the original checkout itself.
+    checkout = Path(package_submission.__file__).resolve().parent
+    env["PYTHONPATH"] = os.pathsep.join(
+        value for value in env.get("PYTHONPATH", "").split(os.pathsep)
+        if value and Path(value).resolve() != checkout
+    )
+    result = subprocess.run(
+        [sys.executable, "-B", "cli.py", "review", str(source), "--offline", "--json",
+         "--report", "build/check.json", "--fail-on", "high"],
+        cwd=root, env=env, encoding="utf-8", capture_output=True, timeout=30,
+    )
+    assert result.returncode == 3, result.stderr
+    report = json.loads(result.stdout)
+    assert report == json.loads((root / "build/check.json").read_text(encoding="utf-8"))
+    assert report["source_sha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
+    assert [issue["line"] for issue in report["issues"]] == [5, 11, 14]
+    assert report["model_calls"] == 0 and not report["executed"]

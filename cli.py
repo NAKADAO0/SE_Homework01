@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from pathlib import Path
 
@@ -144,10 +143,9 @@ def interactive():
     # 如果没有配置 Key，允许在终端即时输入
     if not config.has_valid_api_key():
         console.print("[yellow]提示：检测到未配置 API Key。你可直接在下方粘贴 DeepSeek API Key（或按回车跳过；未配置密钥时无法调用模型）：[/yellow]")
-        manual_key = Prompt.ask("请输入 DEEPSEEK_API_KEY", default="")
+        manual_key = Prompt.ask("请输入 DEEPSEEK_API_KEY", default="", password=True)
         if manual_key.strip():
             config.api_key = manual_key.strip()
-            os.environ["DEEPSEEK_API_KEY"] = config.api_key
 
     agent = CodeMateAgent(config=config)
     agent.switch_mode("review")

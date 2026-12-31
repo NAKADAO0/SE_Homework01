@@ -117,8 +117,11 @@ def interactive():
     from codemate.prompts import MODE_PROMPTS
 
     config = Config.from_env()
-    if not config.has_valid_api_key():
-        manual_key = Prompt.ask("请输入 DEEPSEEK_API_KEY，回车跳过", default="", password=True)
+    if not config.has_valid_api_key() and sys.stdin.isatty():
+        try:
+            manual_key = Prompt.ask("请输入 DEEPSEEK_API_KEY，回车跳过", default="", password=True)
+        except (EOFError, KeyboardInterrupt):
+            return
         if manual_key.strip():
             config.api_key = manual_key.strip()
 

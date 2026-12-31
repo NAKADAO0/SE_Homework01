@@ -1,5 +1,7 @@
 import hashlib
 import json
+import sys
+from io import StringIO
 from pathlib import Path
 
 import cli
@@ -71,6 +73,7 @@ def test_interactive_shows_actual_agent_and_can_change_mode(monkeypatch, capsys)
 
 
 def test_skipping_key_allows_commands_without_model_calls(monkeypatch, capsys):
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setenv("DEEPSEEK_API_KEY", "")
     monkeypatch.setenv("OPENAI_API_KEY", "")
     calls = []
@@ -89,6 +92,21 @@ def test_skipping_key_allows_commands_without_model_calls(monkeypatch, capsys):
     output = capsys.readouterr().out
     assert "read_file" in output and "--offline" in output
     assert not calls
+
+
+def test_redirected_commands_do_not_trigger_a_password_prompt(monkeypatch, capsys):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "")
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    stream = StringIO("/tools\n/exit\n")
+    monkeypatch.setattr(sys, "stdin", stream)
+
+    def ask(*args, **kwargs):
+        assert not kwargs.get("password")
+        return next(stream, "/exit")
+
+    monkeypatch.setattr(cli.Prompt, "ask", ask)
+    cli.interactive()
+    assert "read_file" in capsys.readouterr().out
 
 
 def test_demo_uses_real_read_and_lint_tools(monkeypatch, capsys):

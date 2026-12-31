@@ -113,3 +113,16 @@ def test_parse_user_intent_and_prompt():
 
     task, prompt, is_help = parse_user_intent_and_prompt("这段代码的时间和空间复杂度是多少")
     assert task == "explain"
+
+
+@pytest.mark.parametrize("order", [("LOW", "CRITICAL"), ("CRITICAL", "LOW")])
+def test_same_finding_keeps_the_highest_severity_and_its_evidence(order):
+    inputs = [CodeSmellItem(line=5, category="division", severity=level, description=level,
+                           suggestion=f"fix {level}", snippet="return total / n") for level in order]
+    unrelated = inputs[0].model_copy(update={"category": "type"})
+    result = Verifier.dedup_and_sort([inputs[0], unrelated, inputs[1]])
+    assert len(result) == 2 and unrelated in result
+    selected = next(i for i in result if i.category == "division")
+    assert selected.description == "CRITICAL" and selected.suggestion == "fix CRITICAL"
+    assert selected.severity == RiskSeverity.CRITICAL and selected.snippet == "return total / n"
+    assert [i.severity.value for i in inputs] == list(order)

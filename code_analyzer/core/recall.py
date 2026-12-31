@@ -1,4 +1,4 @@
-"""Local retrieval of short user requirements. No network, model or disk access."""
+"""Rank short user requirements locally. Network access is never needed during retrieval."""
 
 from collections import Counter
 from dataclasses import dataclass
@@ -31,6 +31,15 @@ class RecallHit:
     text: str
     method: str = "turn"
 
+    @property
+    def label(self) -> str:
+        return {"turn": "指定轮次", "concept": "相关概念", "identifier": "标识符",
+                "lexical": "关键词", "vector": "向量语义"}[self.method]
+
+
+def reference(ref: int) -> str:
+    return f"第 {ref} 轮" if ref > 0 else f"固定要求 {-ref}"
+
 
 @dataclass(frozen=True)
 class ContextUsage:
@@ -43,6 +52,18 @@ class ContextUsage:
     conflicts: tuple[tuple[int, int], ...] = ()
     semantic_status: str = "idle"
 
+    def notices(self) -> list[str]:
+        lines = [f"{reference(a)} 与 {reference(b)} 冲突，已暂停引用。"
+                 for a, b in self.conflicts]
+        if self.withdrawn:
+            lines.append("已停用 " + "、".join(map(reference, self.withdrawn)))
+        if self.suspended_pins:
+            lines.append("未采用 " + "、".join(reference(-i) for i in self.suspended_pins))
+        if self.semantic_status != "idle":
+            lines.append({"vector": "已启用本地向量检索",
+                          "local": "未安装向量模型，使用本地关键词和概念匹配",
+                          "unavailable": "向量模型不可用，本次使用关键词和概念匹配"}[self.semantic_status])
+        return lines
 
 
 def requirement(value: str, secret: str = "") -> str:

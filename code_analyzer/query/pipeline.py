@@ -9,6 +9,7 @@ from ..agents import (BaseCodeAgent, CodeExplainerAgent, CodeRefactorAgent,
                       CodeReviewerAgent, TestGeneratorAgent)
 from ..core.chat import ChatPolicy, live_client
 from ..core.config import Config
+from ..core.memory import ConversationMemory
 from ..core.notes import ReviewNotes
 from ..core.recall import ContextUsage
 from ..core.runtime import StepCallback
@@ -41,6 +42,7 @@ class CodePipeline:
         self.verifier = Verifier()
         self.notes = notes if notes is not None else ReviewNotes()
         self.last_context = ContextUsage()
+        self.last_memory: ConversationMemory | None = None
         self.recall_enabled = True
         self._agents: dict[str, BaseCodeAgent] = {}
         self._document: tuple[str | None, bytes] | None = None
@@ -83,6 +85,7 @@ class CodePipeline:
         for agent in self._agents.values():
             agent.reset()
         self._agents.clear()
+        self.last_memory = None
         self.notes.clear()
         self.last_context = ContextUsage()
         self._document = None
@@ -138,6 +141,7 @@ class CodePipeline:
         agent.memory.recall_enabled = self.recall_enabled
         answer = agent.run(prompt, on_step=on_step, focus=instructions)
         self.last_context = agent.memory.last_context
+        self.last_memory = agent.memory
         if agent.last_run_status != "success":
             return fail(answer, agent.last_run_status, issues=_items(scan["issues"]))
 

@@ -84,3 +84,30 @@ def test_bad_names_never_even_create_the_directory(store, name):
     with pytest.raises(ValueError):
         store.save(name, notes)
     assert not list(Path.home().iterdir())
+
+
+def test_cli_explains_conflicts_and_local_resolution_without_a_model(capsys):
+    policy = Mock(use_langchain_tools=False)
+    agent = CodeMateAgent(config=Config(api_key="fixture-key", read_environment=False), llm=policy)
+    memory = agent.memory
+    for line in ("/remember 导出格式必须为 CSV", "/replace 1 导出格式必须为 JSON",
+                 "/replace 1 fixture-key", "/replace 8 内容", "/retire xyz", "/retire 9"):
+        assert cli.memory_command(agent, line)
+    assert memory.notes.items == ("导出格式必须为 JSON",)
+    for rule in ("连接超时为 5 秒", "连接超时为 2 秒"):
+        memory.add_user_message(rule)
+        memory.add_assistant_message("已记录")
+    memory.add_user_message("检查连接的超时设置")
+    memory.get_messages()
+    memory.add_assistant_message("请明确要求")
+    assert cli.memory_command(agent, "/memory")
+    output = capsys.readouterr().out
+    assert "冲突" in output and "第 1 轮" in output and "第 2 轮" in output
+    assert "fixture-key" not in output
+    assert cli.memory_command(agent, "/retire 1")
+    memory.add_user_message("再次检查")
+    sent = repr(memory.get_messages())
+    assert "2 秒" in sent and "5 秒" not in sent
+    assert cli.memory_command(agent, "/memory")
+    assert "已停用" in capsys.readouterr().out
+    policy.chat.assert_not_called()

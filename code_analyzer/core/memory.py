@@ -135,6 +135,13 @@ class ConversationMemory:
         completed = history and history[-1]["role"] == "assistant" and not history[-1].get("tool_calls")
         return max(0, turns if completed else turns - 1)
 
+    def turn_choices(self, *, secret: str = "") -> dict[int, str]:
+        """Only show a safe preview of a completed user turn, never a source snapshot."""
+        limit = self._retirable(self.history)
+        starts = (i for i, item in enumerate(self.history) if item["role"] == "user")
+        return {num: requirement(self._question(i), secret)[:52] or "不显示原文"
+                for num, i in enumerate(starts, 1) if num <= limit and num not in self._retired}
+
     def retire_turn(self, number: int) -> None:
         if type(number) is not int or not 1 <= number <= self._retirable(self.history):
             raise ValueError("请选择已完成的用户轮次。")
@@ -195,6 +202,7 @@ class ConversationMemory:
         user_turn = current[0]["role"] == "user"
         pins = tuple(text for i, text in enumerate(self.notes.items, 1)
                      if user_turn and -i not in rules.suppressed)
+        self.semantic.status = "idle"
         recalled = ()
         if self.recall_enabled and cutoff and user_turn:
             candidates = [RecallHit(turn, questions[turn - 1]) for turn in range(1, cutoff + 1)

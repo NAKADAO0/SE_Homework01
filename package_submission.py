@@ -19,9 +19,11 @@ ROOT_FILES = {
 SOURCE_DIRS = {"backend", "code_analyzer", "codemate", "samples", "tests"}
 MATERIALS = {
     ".streamlit/config.toml", "docs/api_spec.md",
+    "docs/WALKTHROUGH.md", "docs/ACCEPTANCE.md",
 }
 OPTIONAL_SCREENSHOTS = {
-    "assets/01_workbench_overview.png", "assets/02_react_agent_loop.png",
+    "assets/01_workbench_overview.png", "assets/02_order_recheck.png",
+    "assets/03_review_memory.png", "assets/02_react_agent_loop.png",
     "assets/03_risk_dashboard_and_diff.png", "assets/04_auto_fix_and_audit_report.png",
 }
 

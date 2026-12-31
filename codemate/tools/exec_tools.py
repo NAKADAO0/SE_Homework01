@@ -1,6 +1,4 @@
-"""
-代码执行工具：提供进程级安全沙箱隔离运行 Python 代码与单元测试的能力。
-"""
+"""在设有超时限制的子进程中运行可信代码。子进程仍拥有当前用户的系统权限。"""
 
 import sys
 import subprocess
@@ -18,7 +16,7 @@ def _child_environment():
     return result
 
 
-@tool(name="execute_python_code", description="在隔离子进程中安全执行指定的 Python 代码，返回标准输出、标准错误和执行状态")
+@tool(name="execute_python_code", description="获准后在限时子进程中运行可信 Python 代码，返回输出和退出状态")
 def execute_python_code(code: str, timeout: int = 15) -> Dict[str, Any]:
     """执行 Python 代码片段"""
     if not code or not code.strip():
@@ -66,7 +64,7 @@ def execute_python_code(code: str, timeout: int = 15) -> Dict[str, Any]:
         }
 
 
-@tool(name="run_pytest", description="使用 pytest 执行指定的测试文件或测试目录，返回详细的测试通过与失败报告")
+@tool(name="run_pytest", description="获准后用 pytest 运行可信的测试文件或目录，返回测试报告")
 def run_pytest(test_path: str = "tests", timeout: int = 30) -> Dict[str, Any]:
     """运行 pytest 测试套件"""
     try:

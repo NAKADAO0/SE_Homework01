@@ -47,12 +47,15 @@ python cli.py acm-review samples/cses1643_v1.py --report build/review.json
 
 ```powershell
 python cli.py review samples/simple_demo.py --json --report build/live-review.json
+python demo_run.py
 python cli.py
 ```
 
-可为 `review` 添加 `--task-file task.txt`。单次在线审查仅向工具提供目标文件的临时副本，使用读取和静态检查工具。交互命令行支持多轮对话，用 `/tools` 查看工具，用 `/clear` 重置历史。模型未配置时会给出错误提示。
+可为 `review` 添加 `--task-file task.txt`。单次在线审查仅向工具提供目标文件的临时副本，使用读取和静态检查工具。`demo_run.py` 让模型读取并静态分析 [购物车样例](samples/demo_shopping_cart.py)，演示期间关闭代码执行。缺少密钥时，脚本给出离线命令并返回退出码 2。
 
-输入 `/mode review` 切到审查模式。默认审查工具没有文件写入权限。Web 中输入的具体检查要求会和源码一起传给当前角色。API 请求可用 `instructions` 指定相同的关注点。
+交互命令行启动 `CodeMateAgent`，默认进入 `review` 模式。用 `/tools` 查看注册的工具，用 `/clear` 重置历史。跳过密钥输入后仍可使用这些命令，输入审查请求时将提示如何离线运行。
+
+输入 `/mode review` 可切回审查模式。该模式没有文件写入权限。Web 中输入的具体检查要求会和源码一起传给当前角色。API 请求可用 `instructions` 指定相同的关注点。
 
 ## Web 和 API
 

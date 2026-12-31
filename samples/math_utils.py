@@ -1,6 +1,6 @@
 """
 演示样例 2：数学与算法基础工具模块。
-供 CodeMate-Agent 进行代码解释 (Explain)、单元测试生成 (Test Generation) 与自动执行验证。
+用于练习解释算法、生成测试以及验证边界条件。
 """
 
 from typing import List

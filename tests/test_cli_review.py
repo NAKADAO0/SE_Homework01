@@ -1,7 +1,9 @@
 import hashlib
 import json
+from pathlib import Path
 
 import cli
+import demo_run
 from codemate.llm import LLMClient, LLMResponse
 
 
@@ -52,3 +54,75 @@ def test_version_is_shared_across_cli_and_api(capsys):
     assert result.value.code == 0
     assert code_analyzer.__version__ == codemate.__version__ == app.version
     assert capsys.readouterr().out.strip() == f"CodeMate {app.version}"
+
+
+def test_interactive_shows_actual_agent_and_can_change_mode(monkeypatch, capsys):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "local-test-value")
+    monkeypatch.setenv("DEEPSEEK_MODEL", "test-model")
+    monkeypatch.setenv("AGENT_ALLOW_EXECUTION", "0")
+    commands = iter(["/mode testing", "/tools", "/exit"])
+    monkeypatch.setattr(cli.Prompt, "ask", lambda *args, **kwargs: next(commands, "/exit"))
+    cli.interactive()
+    output = capsys.readouterr().out
+    assert "CodeMateAgent" in output and "review" in output
+    assert "test-model" in output and "已关闭" in output
+    assert "testing" in output and "read_file" in output
+    assert "local-test-value" not in output
+
+
+def test_skipping_key_allows_commands_without_model_calls(monkeypatch, capsys):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "")
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    calls = []
+
+    def chat(*args, **kwargs):
+        calls.append(True)
+        return LLMResponse(content="unexpected call")
+
+    monkeypatch.setattr(LLMClient, "chat", chat)
+    assert demo_run.main() == 2
+    demo = capsys.readouterr().out
+    assert "DEEPSEEK_API_KEY" in demo and "--offline" in demo
+    commands = iter(["", "审查示例", "/tools", "/exit"])
+    monkeypatch.setattr(cli.Prompt, "ask", lambda *args, **kwargs: next(commands, "/exit"))
+    cli.interactive()
+    output = capsys.readouterr().out
+    assert "read_file" in output and "--offline" in output
+    assert not calls
+
+
+def test_demo_uses_real_read_and_lint_tools(monkeypatch, capsys):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "local-test-value")
+    monkeypatch.setenv("WORKSPACE_DIR", str(Path(__file__).resolve().parents[1]))
+    results = []
+
+    def chat(self, messages, tools):
+        if messages[-1]["role"] == "tool":
+            results.extend(msg["content"] for msg in messages if msg["role"] == "tool")
+            return LLMResponse(content="Review complete.")
+        return LLMResponse(tool_calls=[
+            {"id": name, "type": "function", "function": {
+                "name": name, "arguments": json.dumps({param: "samples/demo_shopping_cart.py"}),
+            }}
+            for name, param in (("read_file", "path"), ("lint_code", "file_path"))
+        ])
+
+    monkeypatch.setattr(LLMClient, "chat", chat)
+    assert demo_run.main() == 0
+    source, analysis = results
+    assert "class ShoppingCart:" in source
+    assert "语法检查通过" in analysis and "ShoppingCart" in analysis
+    output = capsys.readouterr().out
+    assert "read_file" in output and "lint_code" in output and "Review complete." in output
+
+
+def test_failed_demo_returns_nonzero_without_exposing_key(monkeypatch, capsys):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "local-test-value")
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("local-test-value")
+
+    monkeypatch.setattr(LLMClient, "chat", fail)
+    assert demo_run.main() == 1
+    output = capsys.readouterr().out
+    assert "演示失败" in output and "local-test-value" not in output

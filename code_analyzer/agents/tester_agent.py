@@ -1,7 +1,4 @@
-"""
-单元测试生成与自动化执行验证专家智能体 (TestGeneratorAgent)
-职责：基于源码自动生成覆盖全分支的 pytest 单元测试，并主动调用执行工具在沙箱中运行验证，实现闭环自纠错。
-"""
+"""生成 pytest 测试。只有获得执行权限后才能运行可信代码并报告验证结果。"""
 
 from typing import Optional
 from ..core.config import Config

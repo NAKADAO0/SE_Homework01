@@ -1,7 +1,4 @@
-"""
-LLM 通信客户端：基于主流 Agent 框架 LangChain (langchain-openai) 实现底层驱动。
-支持 deepseek-flash 与 deepseek-v4-pro 双模型分级调度，集成指数退避与工具绑定 (bind_tools)。
-"""
+"""按会话配置调用一个模型，使用 LangChain 绑定工具并重试临时网络错误。"""
 
 import json
 from typing import List, Dict, Any, Optional, Union
@@ -25,7 +22,6 @@ class LLMClient:
         self.config = config or Config.from_env()
         self.model = model or self.config.model_name
 
-        # 初始化底层 LangChain ChatOpenAI 驱动
         self.chat_model = ChatOpenAI(
             model=self.model,
             api_key=self.config.api_key or "sk-placeholder",
@@ -69,16 +65,9 @@ class LLMClient:
         if temp != self.config.temperature:
             model = self.chat_model.copy(update={"temperature": temp})
 
-        # 转换为标准 LangChain 消息
         lc_messages = self._convert_to_langchain_messages(messages)
 
-        # 基于 LangChain bind_tools 动态绑定工具
-        if tools:
-            runnable = model.bind_tools(tools)
-        else:
-            runnable = model
-
-        # 执行 LangChain 推理调用
+        runnable = model.bind_tools(tools) if tools else model
         options = {}
         if json_output and self.model == "deepseek-flash":
             # Keep our tool schemas intact. Passing response_format directly to
@@ -91,7 +80,6 @@ class LLMClient:
         content = str(ai_msg.content or "")
         standardized_tool_calls: List[Dict[str, Any]] = []
 
-        # 提取 LangChain 格式的 tool_calls
         raw_tool_calls = getattr(ai_msg, "tool_calls", None) or []
         for index, tc in enumerate(raw_tool_calls, start=1):
             call_id = tc.get("id") or f"call_{index}"

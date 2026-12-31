@@ -38,6 +38,11 @@ class ContextUsage:
     recent_turns: int = 0
     recalled: tuple[RecallHit, ...] = ()
     pinned_count: int = 0
+    withdrawn: tuple[int, ...] = ()
+    suspended_pins: tuple[int, ...] = ()
+    conflicts: tuple[tuple[int, int], ...] = ()
+    semantic_status: str = "idle"
+
 
 
 def requirement(value: str, secret: str = "") -> str:

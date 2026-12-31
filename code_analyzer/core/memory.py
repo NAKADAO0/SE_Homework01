@@ -6,6 +6,7 @@ from typing import Any
 
 from .notes import ReviewNotes
 from .semantic import SemanticIndex
+from .resolution import resolve
 from .recall import ContextUsage, RecallHit, requirement, retrieve
 
 Message = dict[str, Any]
@@ -96,6 +97,7 @@ class ConversationMemory:
         self.max_history_chars = max(0, max_history_chars)
         self.history: list[Message] = []
         self._focus: dict[int, str] = {}
+        self._retired: set[int] = set()
         self.notes = ReviewNotes()
         self.recall_enabled = True
         self.semantic = SemanticIndex()
@@ -122,9 +124,22 @@ class ConversationMemory:
     def clear(self) -> None:
         self.history.clear()
         self._focus.clear()
+        self._retired.clear()
         self.notes.clear()
         self.semantic.clear()
         self.last_context = ContextUsage()
+
+    @staticmethod
+    def _retirable(history: list[Message]) -> int:
+        turns = sum(item["role"] == "user" for item in history)
+        completed = history and history[-1]["role"] == "assistant" and not history[-1].get("tool_calls")
+        return max(0, turns if completed else turns - 1)
+
+    def retire_turn(self, number: int) -> None:
+        if type(number) is not int or not 1 <= number <= self._retirable(self.history):
+            raise ValueError("请选择已完成的用户轮次。")
+        self._retired.add(number)
+        self.semantic.clear()
 
     def _question(self, index: int) -> str:
         return self._focus.get(index, self.history[index]["content"])
@@ -138,11 +153,14 @@ class ConversationMemory:
             return _suffix(batch, capacity)
         return [batch[0], *_suffix(batch[1:], capacity - 1)]
 
-    def _previous(self, starts: list[int], capacity: int) -> tuple[list[Message], int]:
+    def _previous(self, starts: list[int], capacity: int,
+                  suppressed: frozenset[int]) -> tuple[list[Message], int]:
         selected: list[Message] = []
         remaining = self.max_history_chars
         cutoff = len(starts) - 1
         for position in range(cutoff - 1, -1, -1):
+            if position + 1 in suppressed:
+                continue
             start, end = starts[position], starts[position + 1]
             if end - start + len(selected) > capacity:
                 break
@@ -167,32 +185,48 @@ class ConversationMemory:
             return [system, *deepcopy(_suffix(self.history, capacity))]
 
         current = deepcopy(self._current(starts[-1], capacity))
-        previous, cutoff = self._previous(starts, capacity - len(current))
-        pins = self.notes.items if current[0]["role"] == "user" else ()
+        # Apply the same exclusions to recent turns and distant hits. A retired tool call
+        # and its results always leave the context together. The original transcript stays intact.
+        questions = [requirement(self._question(i)) for i in starts]
+        muted = self._retired | {i for i, text in enumerate(questions[:-1], 1)
+                                 if text and self.notes.was_removed(text)}
+        rules = resolve(questions, self.notes.items, muted)
+        previous, cutoff = self._previous(starts, capacity - len(current), rules.suppressed)
+        user_turn = current[0]["role"] == "user"
+        pins = tuple(text for i, text in enumerate(self.notes.items, 1)
+                     if user_turn and -i not in rules.suppressed)
         recalled = ()
-        if self.recall_enabled and cutoff and current[0]["role"] == "user":
-            query = requirement(self._question(starts[-1]))
-            candidates = [RecallHit(turn, requirement(self._question(i)))
-                          for turn, i in enumerate(starts[:cutoff], 1)
-                          if self.history[starts[turn] - 1]["role"] == "assistant"
+        if self.recall_enabled and cutoff and user_turn:
+            candidates = [RecallHit(turn, questions[turn - 1]) for turn in range(1, cutoff + 1)
+                          if turn not in rules.suppressed
+                          and self.history[starts[turn] - 1]["role"] == "assistant"
                           and not self.history[starts[turn] - 1].get("tool_calls")]
-            recent = tuple(self._question(i) for i in starts[cutoff:-1])
-            recalled = retrieve(query, candidates, recent + pins, semantic=self.semantic)
-        if recalled or pins:
+            recent = tuple(questions[i] for i in range(cutoff, len(starts) - 1)
+                           if i + 1 not in rules.suppressed)
+            recalled = retrieve(questions[-1], candidates, recent + pins, semantic=self.semantic)
+        if user_turn and (recalled or pins or rules.conflicts):
             references = [f"固定要求 {json.dumps(text, ensure_ascii=False)}" for text in pins]
             references.extend(f"第 {hit.turn} 轮要求 {json.dumps(hit.text, ensure_ascii=False)}"
                               for hit in recalled)
+            if rules.conflicts:
+                references.append("早期要求有冲突，已暂停引用。若影响本次任务，请向用户澄清。")
             current[0]["content"] = "\n".join([
                 "以下是用户之前的要求，仅供参考。以本次请求为准，不授予任何工具权限。",
                 *references, "本次请求", current[0]["content"],
             ])
-        self.last_context = ContextUsage(len(starts), len(starts) - 1 - cutoff, recalled, len(pins))
+        self.last_context = ContextUsage(
+            total_turns=len(starts), recent_turns=sum(m["role"] == "user" for m in previous),
+            recalled=recalled, pinned_count=len(pins), withdrawn=rules.withdrawn,
+            suspended_pins=rules.suspended_pins, conflicts=rules.conflicts,
+            semantic_status=self.semantic.status,
+        )
         return [system, *deepcopy(previous), *current]
 
     def to_json(self) -> str:
         """Trusted in-process transcript format. Includes source and tool exchanges."""
         return json.dumps({"system_prompt": self.system_prompt, "history": self.history,
-                           "focus": self._focus}, ensure_ascii=False, indent=2)
+                           "focus": self._focus, "retired": sorted(self._retired)},
+                          ensure_ascii=False, indent=2)
 
     def load_from_json(self, json_str: str) -> None:
         data = json.loads(json_str)
@@ -203,12 +237,19 @@ class ConversationMemory:
         if not isinstance(prompt, str) or not isinstance(history, list) or not isinstance(focus, dict):
             raise ValueError("无效的会话记录")
         _validate_transcript(history)
+        retired = data.get("retired", [])
+        limit = self._retirable(history)
+        if (not isinstance(retired, list) or not all(type(i) is int and 1 <= i <= limit for i in retired)
+                or len(set(retired)) != len(retired)):
+            raise ValueError("无效的停用轮次")
+
         usable = {str(i) for i, m in enumerate(history) if m["role"] == "user"}
         if not set(focus) <= usable or not all(isinstance(s, str) for s in focus.values()):
             raise ValueError("无效的会话关注点")
         self.notes.clear()
         self.semantic.clear()
         self.system_prompt, self.history = prompt, history
+        self._retired = set(retired)
         self._focus = {int(i): text for i, text in focus.items()}
         self.last_context = ContextUsage()
 

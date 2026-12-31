@@ -6,26 +6,7 @@
 import ast
 from typing import Dict, Any, List, Optional
 from ..schemas.code_types import CodeSmellItem, RiskSeverity
-
-
-def _nonempty_literal(node: ast.expr) -> bool:
-    """At least one element must survive unpacking, without evaluating any expression."""
-    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
-        return any(not isinstance(element, ast.Starred) for element in node.elts)
-    if isinstance(node, ast.Dict):
-        return any(key is not None for key in node.keys)
-    return isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)) and bool(node.value)
-
-
-def _literal_zero(node: ast.expr) -> bool:
-    while isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
-        node = node.operand
-    return (isinstance(node, ast.Constant)
-            and isinstance(node.value, (int, float, complex)) and node.value == 0)
-
-
-def _named_call(node, name):
-    return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == name
+from .guards import Fact, guard, key, named_call, nonempty_literal, number, risky
 
 
 class ASTAnalysisVisitor(ast.NodeVisitor):
@@ -36,56 +17,92 @@ class ASTAnalysisVisitor(ast.NodeVisitor):
         self.smells: List[CodeSmellItem] = []
         self.has_zero_division_risk = False
         self._managed_files = set()
+        self._safe_divisors: set[Fact] = set()
+
+    def _visit_uncertain(self, node):
+        # A loop may run zero times and a handler may never be entered.
+        self._safe_divisors.clear()
+        self.generic_visit(node)
+        self._safe_divisors.clear()
+
+    visit_For = visit_AsyncFor = visit_While = _visit_uncertain
+    visit_Try = visit_TryStar = visit_Match = _visit_uncertain
+    visit_Delete = visit_AugAssign = _visit_uncertain
+
+    def _visit_comprehension(self, node):
+        for part in node.generators:
+            self.visit(part.iter)
+            self._assign(part.target, None)
+            for condition in part.ifs:
+                self.visit(condition)
+                self._safe_divisors.update(guard(condition)[0])
+        if isinstance(node, ast.DictComp):
+            self.visit(node.key)
+            self.visit(node.value)
+        else:
+            self.visit(node.elt)
+        self._safe_divisors.clear()
+
+    visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = _visit_comprehension
+
+    def _assign(self, target, value):
+        if not isinstance(target, ast.Name):
+            self._safe_divisors.clear()
+            return
+        self._safe_divisors = {fact for fact in self._safe_divisors if fact[1] != target.id}
+        if number(value) not in (None, 0):
+            self._safe_divisors.add(key(target))
+        if nonempty_literal(value):
+            self._safe_divisors.add(("length", target.id, 0))
+
+    def visit_Assign(self, node):
+        self.visit(node.value)
+        for target in node.targets:
+            self.visit(target)
+            self._assign(target, node.value)
+
+    def visit_AnnAssign(self, node):
+        self.generic_visit(node)
+        self._assign(node.target, node.value)
+
+    def visit_Lambda(self, node):
+        self.visit(node.args)
+        before = self._safe_divisors
         self._safe_divisors = set()
+        self.visit(node.body)
+        self._safe_divisors = before
 
-    @staticmethod
-    def _key(node):
-        if _named_call(node, "len") and len(node.args) == 1 and isinstance(node.args[0], ast.Name):
-            return ("length", node.args[0].id)
-        return ast.dump(node, include_attributes=False)
+    def visit_IfExp(self, node):
+        self.visit(node.test)
+        yes, no = guard(node.test)
+        before = self._safe_divisors.copy()
+        self._safe_divisors.update(yes)
+        self.visit(node.body)
+        after_body = self._safe_divisors
+        self._safe_divisors = before | no
+        self.visit(node.orelse)
+        self._safe_divisors &= after_body
 
-    def _guard(self, test):
-        """Return divisor keys known nonzero on true/false branches of simple tests."""
-        if isinstance(test, ast.Name):
-            # For a normal sequence, truthiness also checks its length.
-            return {self._key(test), ("length", test.id)}, set()
-        if _named_call(test, "len"):
-            return {self._key(test)}, set()
-        if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
-            yes, no = self._guard(test.operand)
-            return no, yes
-        if isinstance(test, ast.Compare) and len(test.ops) == 1:
-            left, right = test.left, test.comparators[0]
-            if isinstance(right, ast.Constant) and right.value == 0:
-                key = self._key(left)
-                op = test.ops[0]
-                if isinstance(op, ast.Eq):
-                    return set(), {key}
-                if isinstance(op, ast.NotEq):
-                    return {key}, set()
-                if isinstance(op, (ast.Gt, ast.Lt)):
-                    return {key}, set()
-        return set(), set()
-
-    def _visit_block(self, body):
-        for statement in body:
-            # Assignment/calls may invalidate previous checks. Deliberately conservative.
-            invalidates_after = isinstance(statement, (ast.Assign, ast.AugAssign, ast.AnnAssign))
-            if isinstance(statement, (ast.Delete, ast.For, ast.While, ast.Try)):
-                self._safe_divisors.clear()
-            self.visit(statement)
-            if invalidates_after:
-                self._safe_divisors.clear()
+    def visit_BoolOp(self, node):
+        initial = self._safe_divisors.copy()
+        for value in node.values:
+            self.visit(value)
+            initial.intersection_update(self._safe_divisors)
+            yes, no = guard(value)
+            self._safe_divisors.update(yes if isinstance(node.op, ast.And) else no)
+        self._safe_divisors = initial
 
     def visit_If(self, node):
         self.visit(node.test)
         before = set(self._safe_divisors)
-        yes, no = self._guard(node.test)
+        yes, no = guard(node.test)
         self._safe_divisors.update(yes)
-        self._visit_block(node.body)
+        for stmt in node.body:
+            self.visit(stmt)
         after_body = set(self._safe_divisors)
         self._safe_divisors = before | no
-        self._visit_block(node.orelse)
+        for stmt in node.orelse:
+            self.visit(stmt)
         if node.body and isinstance(node.body[-1], (ast.Return, ast.Raise)):
             # Only the false path continues, including any mutations on it.
             return
@@ -95,7 +112,8 @@ class ASTAnalysisVisitor(ast.NodeVisitor):
             self._safe_divisors &= after_body
 
     def visit_Module(self, node):
-        self._visit_block(node.body)
+        for stmt in node.body:
+            self.visit(stmt)
 
     def _get_snippet(self, lineno: Optional[int]) -> Optional[str]:
         if lineno is not None and 1 <= lineno <= len(self.code_lines):
@@ -105,10 +123,11 @@ class ASTAnalysisVisitor(ast.NodeVisitor):
     def visit_With(self, node: ast.With):
         # A second open on the same line can be outside the context manager.
         for item in node.items:
-            if _named_call(item.context_expr, "open"):
+            if named_call(item.context_expr, "open"):
                 self._managed_files.add(item.context_expr)
             self.visit(item.context_expr)
-        self._visit_block(node.body)
+        for stmt in node.body:
+            self.visit(stmt)
 
     def visit_FunctionDef(self, node: ast.FunctionDef):
         for expression in (node.decorator_list + node.args.defaults +
@@ -145,7 +164,8 @@ class ASTAnalysisVisitor(ast.NodeVisitor):
 
         before = self._safe_divisors
         self._safe_divisors = set()
-        self._visit_block(node.body)
+        for stmt in node.body:
+            self.visit(stmt)
         self._safe_divisors = before
 
     visit_AsyncFunctionDef = visit_FunctionDef
@@ -183,39 +203,53 @@ class ASTAnalysisVisitor(ast.NodeVisitor):
                       and isinstance(node.left.value, (str, bytes)))
         if not formatting and isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod)):
             self.has_zero_division_risk = True
-            # 检测分母是否为动态变量或 len(...) 计算
             denom = node.right
-            is_risky_denom = False
-            denom_desc = "动态分母"
-
-            if isinstance(denom, ast.Call) and isinstance(denom.func, ast.Name) and denom.func.id == "len":
-                is_risky_denom = True
-                denom_desc = "容器长度 len(...)"
-            elif isinstance(denom, ast.Name):
-                is_risky_denom = True
-                denom_desc = f"变量 '{denom.id}'"
-
-            if _literal_zero(denom):
-                is_risky_denom = True
-                denom_desc = "常量 0"
-            if is_risky_denom and self._key(denom) in self._safe_divisors:
-                is_risky_denom = False
-
-            if is_risky_denom:
+            if risky(denom, self._safe_divisors):
+                if named_call(denom, "len"):
+                    denom_desc = "容器长度 len(...)"
+                elif isinstance(denom, ast.Name):
+                    denom_desc = f"变量 '{denom.id}'"
+                elif number(denom) == 0:
+                    denom_desc = "常量 0"
+                else:
+                    denom_desc = "可能为零的表达式"
                 self.smells.append(CodeSmellItem(
                     line=node.lineno,
                     category="➗ 除零致命风险 (ZeroDivisionError)",
                     severity=RiskSeverity.CRITICAL,
                     description=f"除法或取模使用{denom_desc}，当前路径没有识别到非零检查。",
                     suggestion=("先检查序列是否为空，再计算结果。为无数据的情况约定返回值。"
-                                if _named_call(denom, "len") else "计算前检查除数。若为零，返回约定结果或给出明确错误。"),
+                                if named_call(denom, "len") else "计算前检查除数。若为零，返回约定结果或给出明确错误。"),
                     snippet=self._get_snippet(node.lineno),
                 ))
         self.visit(node.right)
 
     def visit_NamedExpr(self, node: ast.NamedExpr):
         self.visit(node.value)
-        self._safe_divisors.clear()
+        self._assign(node.target, node.value)
+
+    def visit_Subscript(self, node):
+        self.generic_visit(node)
+        index, value = node.slice, node.value
+        if isinstance(index, ast.Slice):
+            if index.step is None or not risky(index.step, self._safe_divisors):
+                return
+            category = "切片步长可能为零 (SliceStep)"
+            reason = "步长为 0 时切片会抛出 ValueError。"
+            suggestion = "检查步长不为零，保留负步长表示反向切片。"
+        elif (number(index) in (0, -1) and isinstance(value, (ast.Name, ast.List, ast.Tuple))
+              and not nonempty_literal(value)):
+            if isinstance(value, ast.Name) and ("length", value.id, 0) in self._safe_divisors:
+                return
+            category = "空序列下标访问 (IndexError)"
+            reason = "如果这里是序列且可能为空，直接访问首尾元素会越界。"
+            suggestion = "先判断序列非空，再取首尾元素。"
+        else:
+            return
+        self.smells.append(CodeSmellItem(
+            line=node.lineno, category=category, severity=RiskSeverity.HIGH,
+            description=reason, suggestion=suggestion, snippet=self._get_snippet(node.lineno),
+        ))
 
     def visit_Call(self, node: ast.Call):
         # Process arguments in order before applying any effects of the call itself.
@@ -238,8 +272,8 @@ class ASTAnalysisVisitor(ast.NodeVisitor):
             has_default = any(kw.arg == "default" for kw in node.keywords)
             one_arg = len(node.args) == 1
             guarded = (one_arg and isinstance(node.args[0], ast.Name)
-                       and ("length", node.args[0].id) in self._safe_divisors)
-            if one_arg and not has_default and not guarded and not _nonempty_literal(node.args[0]):
+                       and ("length", node.args[0].id, 0) in self._safe_divisors)
+            if one_arg and not has_default and not guarded and not nonempty_literal(node.args[0]):
                 self.smells.append(CodeSmellItem(
                     line=node.lineno,
                     category="🔍 空序列崩溃风险 (Empty Sequence Error)",
@@ -250,9 +284,9 @@ class ASTAnalysisVisitor(ast.NodeVisitor):
                 ))
 
         # Model only standard len and simple sum calls as reads of an ordinary sequence.
-        reads_sequence = (_named_call(node, "sum") and len(node.args) == 1
+        reads_sequence = (named_call(node, "sum") and len(node.args) == 1
                           and isinstance(node.args[0], ast.Name) and not node.keywords)
-        if not (_named_call(node, "len") or reads_sequence):
+        if not (named_call(node, "len") or reads_sequence):
             self._safe_divisors.clear()
 
 

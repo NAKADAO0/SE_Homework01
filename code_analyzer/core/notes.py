@@ -28,6 +28,8 @@ class ReviewNotes:
         value = requirement(text, secret) if isinstance(text, str) else ""
         if not value:
             raise ValueError(f"请填写不超过 {MAX_NOTE_CHARS} 字的单行要求。请勿填写源码、密钥或密码。")
+        if incompatible("", value):
+            raise ValueError("同一条要求中有互相冲突的取值，请先确认。")
         for i, current in enumerate(self._items, 1):
             if i == replacing:
                 continue

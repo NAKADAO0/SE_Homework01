@@ -51,12 +51,16 @@ class ContextUsage:
     suspended_pins: tuple[int, ...] = ()
     conflicts: tuple[tuple[int, int], ...] = ()
     semantic_status: str = "idle"
+    partial: tuple[int, ...] = ()
 
     def notices(self) -> list[str]:
-        lines = [f"{reference(a)} 与 {reference(b)} 冲突，已暂停引用。"
+        lines = [f"{reference(a)} 中的取值冲突，已暂停引用。" if a == b else
+                 f"{reference(a)} 与 {reference(b)} 冲突，已暂停引用。"
                  for a, b in self.conflicts]
         if self.withdrawn:
             lines.append("已停用 " + "、".join(map(reference, self.withdrawn)))
+        if self.partial:
+            lines.append("仅保留仍生效的部分：" + "、".join(map(reference, self.partial)))
         if self.suspended_pins:
             lines.append("未采用 " + "、".join(reference(-i) for i in self.suspended_pins))
         if self.semantic_status != "idle":

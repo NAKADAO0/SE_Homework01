@@ -161,7 +161,7 @@ class ConversationMemory:
         return [batch[0], *_suffix(batch[1:], capacity - 1)]
 
     def _previous(self, starts: list[int], capacity: int,
-                  suppressed: frozenset[int]) -> tuple[list[Message], int]:
+                  suppressed: frozenset[int], remaining_text: dict[int, str]) -> tuple[list[Message], int]:
         selected: list[Message] = []
         remaining = self.max_history_chars
         cutoff = len(starts) - 1
@@ -169,13 +169,17 @@ class ConversationMemory:
             if position + 1 in suppressed:
                 continue
             start, end = starts[position], starts[position + 1]
-            if end - start + len(selected) > capacity:
+            partial = remaining_text.get(position + 1)
+            if (1 if partial else end - start) + len(selected) > capacity:
                 break
             turn = self.history[start:end]
             if turn[-1]["role"] != "assistant" or turn[-1].get("tool_calls"):
                 break
             # A pipeline prompt includes an entire source snapshot. Keep only the user's focus.
-            turn[0] = {"role": "user", "content": self._question(start) or "按默认任务处理当前源码"}
+            if partial:
+                turn = [{"role": "user", "content": partial}]
+            else:
+                turn[0] = {"role": "user", "content": self._question(start) or "按默认任务处理当前源码"}
             remaining -= sum(len(m["content"]) + len(str(m.get("tool_calls", ""))) for m in turn)
             if remaining < 0:
                 break
@@ -198,9 +202,12 @@ class ConversationMemory:
         muted = self._retired | {i for i, text in enumerate(questions[:-1], 1)
                                  if text and self.notes.was_removed(text)}
         rules = resolve(questions, self.notes.items, muted)
-        previous, cutoff = self._previous(starts, capacity - len(current), rules.suppressed)
+        previous, cutoff = self._previous(starts, capacity - len(current), rules.suppressed, rules.remaining)
+        for ref, text in rules.remaining.items():
+            if ref > 0:
+                questions[ref - 1] = text
         user_turn = current[0]["role"] == "user"
-        pins = tuple(text for i, text in enumerate(self.notes.items, 1)
+        pins = tuple(rules.remaining.get(-i, text) for i, text in enumerate(self.notes.items, 1)
                      if user_turn and -i not in rules.suppressed)
         self.semantic.status = "idle"
         recalled = ()
@@ -226,7 +233,7 @@ class ConversationMemory:
             total_turns=len(starts), recent_turns=sum(m["role"] == "user" for m in previous),
             recalled=recalled, pinned_count=len(pins), withdrawn=rules.withdrawn,
             suspended_pins=rules.suspended_pins, conflicts=rules.conflicts,
-            semantic_status=self.semantic.status,
+            semantic_status=self.semantic.status, partial=tuple(rules.remaining),
         )
         return [system, *deepcopy(previous), *current]
 

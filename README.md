@@ -2,7 +2,7 @@
 
 给出一份 Python 源码，先用 AST 提取静态线索，再由一个审查 Agent 调用工具、核对问题并给出建议。支持命令行、Streamlit 和 FastAPI。审查保留输入文件，重构结果需要用户预览并确认。
 
-[订单导出实操](docs/WALKTHROUGH.md) · [架构与时序](Design.md) · [API 说明](docs/api_spec.md) · [验收矩阵](docs/ACCEPTANCE.md)
+[订单导出实操](docs/WALKTHROUGH.md) · [工程笔记](工程笔记/README.md) · [架构与时序](Design.md) · [API 说明](docs/api_spec.md) · [验收矩阵](docs/ACCEPTANCE.md)
 
 ![CodeMate 工作台初审订单导出函数，左侧显示三处风险，右侧对照源码与判定依据](assets/01_workbench_overview.png)
 

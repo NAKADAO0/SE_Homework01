@@ -20,6 +20,11 @@ SOURCE_DIRS = {"backend", "code_analyzer", "codemate", "samples", "tests"}
 MATERIALS = {
     ".streamlit/config.toml", "docs/api_spec.md",
     "docs/WALKTHROUGH.md", "docs/ACCEPTANCE.md",
+    "工程笔记/README.md",
+    "工程笔记/01-源码读取与审查证据.md",
+    "工程笔记/02-静态规则的误报与漏报.md",
+    "工程笔记/03-审查记忆的作用域与冲突.md",
+    "工程笔记/04-重构预览与原稿恢复.md",
 }
 OPTIONAL_SCREENSHOTS = {
     "assets/01_workbench_overview.png", "assets/02_order_recheck.png",
